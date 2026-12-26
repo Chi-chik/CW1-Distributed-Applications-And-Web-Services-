@@ -3,6 +3,7 @@ package state
 import (
 	"errors"
 	"fmt"
+	"p2pfs/internal/events"
 	"sync"
 	"testing"
 	"time"
@@ -169,5 +170,36 @@ func TestConcurrentAccessKeepsStateConsistent(t *testing.T) {
 		if got[i-1].ID >= got[i].ID {
 			t.Fatal("snapshot not strictly sorted")
 		}
+	}
+}
+
+// A subscriber that reacts to an event by reading the registry must not
+// deadlock: the registry publishes only after releasing its lock.
+func TestRegistryPublishesAfterUnlocking(t *testing.T) {
+	bus := events.New("self")
+	r := NewRegistry("self", nil)
+	r.SetPublisher(bus)
+	sub := bus.Subscribe("reader", 8, nil)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 3; i++ {
+			e := <-sub.C
+			_ = r.Snapshot() // call back into the registry
+			_ = e
+		}
+	}()
+	r.AddPeer(peer("n1"))
+	r.AddFile(FileMeta{Name: "a.txt", Size: 1, SHA256: hashA})
+	r.RemovePeer("n1")
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("subscriber deadlocked against registry")
+	}
+	if st := bus.Stats(); st.Published != 3 {
+		t.Fatalf("published %d events, want 3", st.Published)
 	}
 }

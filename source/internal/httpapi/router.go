@@ -3,8 +3,10 @@ package httpapi
 import (
 	"log/slog"
 	"net/http"
+	"sync/atomic"
 	"time"
 
+	"p2pfs/internal/events"
 	"p2pfs/internal/state"
 )
 
@@ -14,16 +16,25 @@ const DefaultMaxBodyBytes = 64 << 10 // 64 KiB: metadata only, never file conten
 // Deps are the collaborators the REST layer needs. The router depends on
 // the state owner; it holds no state of its own.
 type Deps struct {
-	NodeID       string
-	Started      time.Time
-	Now          func() time.Time
-	Registry     *state.Registry
-	Peers        PeerOps // optional: enables /v1/peers/{id}/probe and /files
+	NodeID      string
+	Started     time.Time
+	Now         func() time.Time
+	Registry    *state.Registry
+	Peers       PeerOps     // optional: enables /v1/peers/{id}/probe and /files
+	Events      *events.Bus // optional: enables GET /v1/events (SSE)
+	Diagnostics func() any  // optional: enables GET /v1/diagnostics
+	// Stopping is closed when the server begins shutting down. Long-lived
+	// handlers (SSE) must watch it: http.Server.Shutdown waits for handlers
+	// to return but never cancels their request contexts.
+	Stopping     <-chan struct{}
 	Log          *slog.Logger
 	MaxBodyBytes int64
 }
 
-type api struct{ Deps }
+type api struct {
+	Deps
+	streams atomic.Int32 // open SSE streams on this router
+}
 
 // NewRouter builds the full REST surface.
 func NewRouter(d Deps) http.Handler {
@@ -33,13 +44,19 @@ func NewRouter(d Deps) http.Handler {
 	if d.MaxBodyBytes <= 0 {
 		d.MaxBodyBytes = DefaultMaxBodyBytes
 	}
-	a := &api{d}
+	a := &api{Deps: d}
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /healthz", HealthHandler(d.NodeID, d.Started, d.Now))
 	mux.HandleFunc("GET /v1/node", a.getNode)
 	mux.HandleFunc("POST /v1/node/status", a.setStatus)
 	mux.HandleFunc("GET /v1/state", a.getState)
+	if d.Events != nil {
+		mux.HandleFunc("GET /v1/events", a.streamEvents)
+	}
+	if d.Diagnostics != nil {
+		mux.HandleFunc("GET /v1/diagnostics", a.diagnostics)
+	}
 
 	mux.HandleFunc("GET /v1/peers", a.listPeers)
 	mux.HandleFunc("POST /v1/peers", a.addPeer)
@@ -118,3 +135,6 @@ func (a *api) setStatus(w http.ResponseWriter, r *http.Request) {
 	loggerFrom(r).Info("node status changed", "status", self.Status)
 	writeJSON(w, http.StatusOK, self)
 }
+
+// Unwrap exposes the underlying writer to http.ResponseController.
+func (m *muxErrorWriter) Unwrap() http.ResponseWriter { return m.ResponseWriter }

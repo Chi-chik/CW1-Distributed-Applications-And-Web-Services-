@@ -31,6 +31,4 @@ flowchart LR
   user(["curl / p2pctl"]) --> R1
 ```
 
-**One rule:** only `state.Registry` holds mutable shared data. Its methods lock internally and copy values in and out, so no other package can reach the maps.
-
-**Lifecycle:** `node.New` binds all four listeners and releases the ones it already bound if a later one fails; `Run` serves them as components; shutdown stops them in reverse order within `ShutdownTimeout`, then closes the client pool.
+**Ownership rule:** only `state.Registry` holds mutable shared data. Transports call its methods, which lock internally and copy values in and out. **Lifecycle:** `node.New` binds all four listeners (releasing them if any fails), `Run` serves them as components, and shutdown stops them in reverse order within `ShutdownTimeout`, then closes the client pool.

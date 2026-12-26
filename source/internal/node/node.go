@@ -16,6 +16,7 @@ import (
 
 	"p2pfs/gen/peerv1"
 	"p2pfs/internal/config"
+	"p2pfs/internal/events"
 	"p2pfs/internal/httpapi"
 	"p2pfs/internal/ipc"
 	"p2pfs/internal/rpc"
@@ -43,6 +44,10 @@ type Node struct {
 	grpcLn  net.Listener
 	grpcSrv *grpc.Server
 	pool    *rpc.Pool
+	bus     *events.Bus
+	counts  *eventCounter
+	bgCtx   context.Context // cancelled when the node stops; for background loops
+	bgStop  context.CancelFunc
 
 	components []component
 }
@@ -85,6 +90,10 @@ func New(cfg config.Config, log *slog.Logger) (n *Node, err error) {
 
 	n = &Node{cfg: cfg, log: log, started: time.Now(), httpLn: httpLn, grpcLn: grpcLn}
 	n.reg = state.NewRegistry(cfg.NodeID, time.Now)
+	n.bus = events.New(cfg.NodeID)
+	n.reg.SetPublisher(n.bus)
+	n.counts = &eventCounter{byType: map[events.Type]uint64{}}
+	n.bgCtx, n.bgStop = context.WithCancel(context.Background())
 	n.pool = rpc.NewPool(nil) // plaintext in CW1; mutual TLS arrives in Week 9
 
 	// Manual bootstrap: statically configured peers never expire.
@@ -95,9 +104,10 @@ func New(cfg config.Config, log *slog.Logger) (n *Node, err error) {
 		}
 	}
 
+	stopping := make(chan struct{})
 	n.httpSrv = &http.Server{
 		Handler: httpapi.NewRouter(httpapi.Deps{
-			NodeID: cfg.NodeID, Started: n.started, Now: time.Now, Registry: n.reg, Peers: n, Log: log,
+			NodeID: cfg.NodeID, Started: n.started, Now: time.Now, Registry: n.reg, Peers: n, Events: n.bus, Diagnostics: n.Diagnostics, Stopping: stopping, Log: log,
 		}),
 		ReadHeaderTimeout: 5 * time.Second, // slowloris protection
 		ReadTimeout:       10 * time.Second,
@@ -106,12 +116,19 @@ func New(cfg config.Config, log *slog.Logger) (n *Node, err error) {
 		MaxHeaderBytes:    16 << 10,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
+	n.httpSrv.RegisterOnShutdown(func() { close(stopping) })
 	n.tcp = ipc.NewTCPServer(tcpLn, cfg.NodeID, n.handleMessage, log.With("transport", "tcp"))
 	n.udp = ipc.NewUDPServer(udpPC, cfg.NodeID, n.handleMessage, log.With("transport", "udp"))
 	n.grpcSrv = rpc.NewGRPCServer(log.With("transport", "grpc"))
 	peerv1.RegisterPeerServiceServer(n.grpcSrv, &rpc.Server{Reg: n.reg, Started: n.started})
 
+	// Subscribers are listed first so they are stopped last: events
+	// published while the transports shut down still get logged.
+	audit := n.bus.Subscribe("audit-log", 256, nil)
+	counter := n.bus.Subscribe("diagnostics", 256, nil)
 	n.components = []component{
+		{"audit-subscriber", func() error { audit.Run(n.bgCtx, n.logEvent); return nil }, closeSub(audit)},
+		{"counter-subscriber", func() error { counter.Run(n.bgCtx, n.counts.add); return nil }, closeSub(counter)},
 		{"http", func() error {
 			if err := n.httpSrv.Serve(httpLn); !errors.Is(err, http.ErrServerClosed) {
 				return err
@@ -185,7 +202,9 @@ func (n *Node) Run(ctx context.Context) error {
 			runErr = errors.Join(runErr, fmt.Errorf("stop %s: %w", c.name, err))
 		}
 	}
+	n.bgStop()
 	wg.Wait() // every serve goroutine has returned: nothing left running
+	n.bus.Close()
 	if err := n.pool.Close(); err != nil {
 		runErr = errors.Join(runErr, fmt.Errorf("close rpc pool: %w", err))
 	}

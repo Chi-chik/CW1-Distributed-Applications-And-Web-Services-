@@ -83,3 +83,8 @@ func withCommon(next http.Handler, log *slog.Logger) http.Handler {
 		next.ServeHTTP(rec, r)
 	})
 }
+
+// Unwrap lets http.ResponseController reach the real writer's Flush and
+// SetWriteDeadline. Without it, streaming (SSE) silently fails through
+// this middleware.
+func (s *statusRecorder) Unwrap() http.ResponseWriter { return s.ResponseWriter }
