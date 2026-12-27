@@ -22,6 +22,7 @@ type Deps struct {
 	Registry    *state.Registry
 	Peers       PeerOps     // optional: enables /v1/peers/{id}/probe and /files
 	Events      *events.Bus // optional: enables GET /v1/events (SSE)
+	Files       FileService // optional: enables upload/download/delete
 	Diagnostics func() any  // optional: enables GET /v1/diagnostics
 	// Stopping is closed when the server begins shutting down. Long-lived
 	// handlers (SSE) must watch it: http.Server.Shutdown waits for handlers
@@ -69,8 +70,12 @@ func NewRouter(d Deps) http.Handler {
 	}
 
 	mux.HandleFunc("GET /v1/files", a.listFiles)
-	mux.HandleFunc("POST /v1/files", a.addFile)
 	mux.HandleFunc("GET /v1/files/{name}", a.getFile)
+	if d.Files != nil {
+		mux.HandleFunc("PUT /v1/files/{name}", a.putFile)
+		mux.HandleFunc("GET /v1/files/{name}/content", a.getFileContent)
+		mux.HandleFunc("DELETE /v1/files/{name}", a.deleteFile)
+	}
 
 	return withCommon(jsonMuxErrors(mux), d.Log)
 }

@@ -23,7 +23,7 @@ func startServer(t *testing.T, files ...string) (string, *state.Registry) {
 	t.Helper()
 	reg := state.NewRegistry("srv", nil)
 	for _, f := range files {
-		if _, err := reg.AddFile(state.FileMeta{Name: f, Size: 1, SHA256: hash}); err != nil {
+		if _, _, err := reg.PutFile(state.FileMeta{Name: f, Size: 1, SHA256: hash}); err != nil {
 			t.Fatal(err)
 		}
 	}

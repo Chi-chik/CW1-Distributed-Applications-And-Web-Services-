@@ -21,6 +21,7 @@ import (
 	"p2pfs/internal/ipc"
 	"p2pfs/internal/rpc"
 	"p2pfs/internal/state"
+	"p2pfs/internal/storage"
 )
 
 // component is anything the node starts and stops.
@@ -44,6 +45,7 @@ type Node struct {
 	grpcLn  net.Listener
 	grpcSrv *grpc.Server
 	pool    *rpc.Pool
+	store   *storage.Store
 	bus     *events.Bus
 	counts  *eventCounter
 	bgCtx   context.Context // cancelled when the node stops; for background loops
@@ -90,6 +92,20 @@ func New(cfg config.Config, log *slog.Logger) (n *Node, err error) {
 
 	n = &Node{cfg: cfg, log: log, started: time.Now(), httpLn: httpLn, grpcLn: grpcLn}
 	n.reg = state.NewRegistry(cfg.NodeID, time.Now)
+
+	n.store, err = storage.Open(cfg.DataDir, state.MaxFileSize, 8, log.With("component", "storage"))
+	if err != nil {
+		return nil, err
+	}
+	// Load what's already on disk *before* wiring events: restarting
+	// shouldn't announce every existing file as new.
+	for _, m := range n.store.List() {
+		if _, _, err := n.reg.PutFile(toFileMeta(m)); err != nil {
+			return nil, fmt.Errorf("load %s: %w", m.Name, err)
+		}
+	}
+	n.store.OnChange = n.onStoreChange
+
 	n.bus = events.New(cfg.NodeID)
 	n.reg.SetPublisher(n.bus)
 	n.counts = &eventCounter{byType: map[events.Type]uint64{}}
@@ -107,7 +123,7 @@ func New(cfg config.Config, log *slog.Logger) (n *Node, err error) {
 	stopping := make(chan struct{})
 	n.httpSrv = &http.Server{
 		Handler: httpapi.NewRouter(httpapi.Deps{
-			NodeID: cfg.NodeID, Started: n.started, Now: time.Now, Registry: n.reg, Peers: n, Events: n.bus, Diagnostics: n.Diagnostics, Stopping: stopping, Log: log,
+			NodeID: cfg.NodeID, Started: n.started, Now: time.Now, Registry: n.reg, Peers: n, Events: n.bus, Files: n, Diagnostics: n.Diagnostics, Stopping: stopping, Log: log,
 		}),
 		ReadHeaderTimeout: 5 * time.Second, // slowloris protection
 		ReadTimeout:       10 * time.Second,
@@ -182,7 +198,7 @@ func (n *Node) Run(ctx context.Context) error {
 	}
 	n.log.Info("node started", "id", n.cfg.NodeID,
 		"http", n.HTTPAddr(), "tcp", n.TCPAddr(), "udp", n.UDPAddr(), "grpc", n.GRPCAddr(),
-		"staticPeers", len(n.cfg.Peers))
+		"staticPeers", len(n.cfg.Peers), "dataDir", n.cfg.DataDir, "files", len(n.store.List()))
 
 	var runErr error
 	select {

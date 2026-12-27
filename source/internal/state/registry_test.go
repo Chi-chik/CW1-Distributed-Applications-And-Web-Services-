@@ -128,11 +128,11 @@ func TestFileValidation(t *testing.T) {
 		{Name: "ok.txt", Size: 1, SHA256: "ABC"},
 	}
 	for _, f := range bad {
-		if _, err := r.AddFile(f); !errors.Is(err, ErrInvalid) {
+		if _, _, err := r.PutFile(f); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%+v: want ErrInvalid, got %v", f, err)
 		}
 	}
-	got, err := r.AddFile(FileMeta{Name: "notes-1.txt", Size: 12, SHA256: hashA})
+	got, _, err := r.PutFile(FileMeta{Name: "notes-1.txt", Size: 12, SHA256: hashA})
 	if err != nil || got.Owner != "self" {
 		t.Fatalf("valid file rejected or owner unset: %+v %v", got, err)
 	}
@@ -191,7 +191,7 @@ func TestRegistryPublishesAfterUnlocking(t *testing.T) {
 		}
 	}()
 	r.AddPeer(peer("n1"))
-	r.AddFile(FileMeta{Name: "a.txt", Size: 1, SHA256: hashA})
+	r.PutFile(FileMeta{Name: "a.txt", Size: 1, SHA256: hashA})
 	r.RemovePeer("n1")
 
 	select {

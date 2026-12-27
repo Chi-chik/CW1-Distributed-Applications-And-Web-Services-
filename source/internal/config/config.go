@@ -25,6 +25,7 @@ type Config struct {
 	UDPAddr         string
 	GRPCAddr        string
 	Peers           []PeerSpec
+	DataDir         string
 	ShutdownTimeout time.Duration
 }
 
@@ -117,6 +118,7 @@ func Parse(args []string, getenv func(string) string, out io.Writer) (Config, er
 	fs.StringVar(&c.TCPAddr, "tcp", env("NODE_TCP_ADDR", "127.0.0.1:7081"), "TCP message listen address (env NODE_TCP_ADDR)")
 	fs.StringVar(&c.UDPAddr, "udp", env("NODE_UDP_ADDR", "127.0.0.1:7081"), "UDP message listen address (env NODE_UDP_ADDR)")
 	fs.StringVar(&c.GRPCAddr, "grpc", env("NODE_GRPC_ADDR", "127.0.0.1:9081"), "gRPC listen address (env NODE_GRPC_ADDR)")
+	fs.StringVar(&c.DataDir, "data", env("NODE_DATA_DIR", ""), "file storage directory (env NODE_DATA_DIR; default data/<id>)")
 	var peers peerFlags
 	fs.Var(&peers, "peer", "static peer, repeatable: id,grpc=h:p,tcp=h:p,udp=h:p (env NODE_PEERS, ';'-separated)")
 	fs.DurationVar(&c.ShutdownTimeout, "shutdown-timeout", envDur("NODE_SHUTDOWN_TIMEOUT", 5*time.Second), "max time to drain on shutdown")
@@ -128,6 +130,9 @@ func Parse(args []string, getenv func(string) string, out io.Writer) (Config, er
 		return Config{}, fmt.Errorf("unexpected arguments: %v", fs.Args())
 	}
 	c.Peers = peers
+	if c.DataDir == "" && c.NodeID != "" {
+		c.DataDir = "data/" + c.NodeID
+	}
 	if len(c.Peers) == 0 && getenv("NODE_PEERS") != "" {
 		for _, v := range strings.Split(getenv("NODE_PEERS"), ";") {
 			if strings.TrimSpace(v) == "" {
@@ -155,6 +160,9 @@ func (c Config) Validate() error {
 		if err := ValidateHostPort(a[1]); err != nil {
 			errs = append(errs, fmt.Errorf("%s address: %w", a[0], err))
 		}
+	}
+	if c.DataDir == "" {
+		errs = append(errs, errors.New("data directory is required"))
 	}
 	seen := map[string]bool{c.NodeID: true}
 	for _, p := range c.Peers {

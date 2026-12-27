@@ -24,6 +24,7 @@ type Type string
 const (
 	FileAdded    Type = "file.added"
 	FileUpdated  Type = "file.updated"
+	FileDeleted  Type = "file.deleted"
 	FileRejected Type = "file.rejected" // integrity or validation failure during sync
 	PeerJoined   Type = "peer.joined"
 	PeerLeft     Type = "peer.left" // removed or expired

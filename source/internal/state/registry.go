@@ -25,6 +25,10 @@ var (
 	ErrConflict = errors.New("conflict")
 	// ErrUnavailable means a remote peer could not be reached.
 	ErrUnavailable = errors.New("peer unavailable")
+	// ErrTooLarge means content exceeded a size limit.
+	ErrTooLarge = errors.New("too large")
+	// ErrIntegrity means content did not match its expected size or hash.
+	ErrIntegrity = errors.New("integrity check failed")
 )
 
 // NodeStatus is the operator-controlled mode of this node.
@@ -250,26 +254,47 @@ func (r *Registry) peersLocked() []Peer {
 
 // ---- files ----
 
-// AddFile registers metadata for a new file owned by this node.
-func (r *Registry) AddFile(f FileMeta) (FileMeta, error) {
+// PutFile inserts or replaces metadata for a file this node holds. Content
+// lives in storage; the registry is the queryable view of it. The caller
+// sets UpdatedAt (the version time); Owner defaults to this node.
+func (r *Registry) PutFile(f FileMeta) (FileMeta, bool, error) {
 	if err := f.Validate(); err != nil {
-		return FileMeta{}, err
+		return FileMeta{}, false, err
 	}
 	r.mu.Lock()
-	if _, exists := r.files[f.Name]; exists {
+	_, existed := r.files[f.Name]
+	if !existed && len(r.files) >= MaxFiles {
 		r.mu.Unlock()
-		return FileMeta{}, fmt.Errorf("%w: file %q already registered", ErrConflict, f.Name)
+		return FileMeta{}, false, fmt.Errorf("%w: file table full (%d)", ErrConflict, MaxFiles)
 	}
-	if len(r.files) >= MaxFiles {
-		r.mu.Unlock()
-		return FileMeta{}, fmt.Errorf("%w: file table full (%d)", ErrConflict, MaxFiles)
+	if f.Owner == "" {
+		f.Owner = r.self.ID
 	}
-	f.Owner = r.self.ID
-	f.UpdatedAt = r.now().UTC()
+	if f.UpdatedAt.IsZero() {
+		f.UpdatedAt = r.now().UTC()
+	}
 	r.files[f.Name] = f
 	r.mu.Unlock()
-	r.pub.Publish(events.FileAdded, f.Name, map[string]string{"sha256": f.SHA256})
-	return f, nil
+
+	typ := events.FileAdded
+	if existed {
+		typ = events.FileUpdated
+	}
+	r.pub.Publish(typ, f.Name, map[string]string{"sha256": f.SHA256, "size": fmt.Sprint(f.Size)})
+	return f, !existed, nil
+}
+
+// RemoveFile deletes a file's metadata.
+func (r *Registry) RemoveFile(name string) error {
+	r.mu.Lock()
+	_, ok := r.files[name]
+	delete(r.files, name)
+	r.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("%w: file %q", ErrNotFound, name)
+	}
+	r.pub.Publish(events.FileDeleted, name, nil)
+	return nil
 }
 
 // File returns metadata for one file.
