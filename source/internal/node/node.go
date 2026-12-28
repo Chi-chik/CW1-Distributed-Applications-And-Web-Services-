@@ -46,6 +46,7 @@ type Node struct {
 
 	httpLn      net.Listener
 	httpSrv     *http.Server
+	httpConns   *connTracker
 	tcp         *ipc.TCPServer
 	udp         *ipc.UDPServer
 	grpcLn      net.Listener
@@ -177,6 +178,8 @@ func New(cfg config.Config, log *slog.Logger) (n *Node, err error) {
 		MaxHeaderBytes:    16 << 10,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
+	n.httpConns = newConnTracker()
+	n.httpSrv.ConnState = n.httpConns.hook
 	n.httpSrv.RegisterOnShutdown(func() { close(stopping) })
 	n.tcp = ipc.NewTCPServer(tcpLn, cfg.NodeID, n.handleTCP, log.With("transport", "tcp"))
 	n.tcp.Identify = security.PeerIdentity
@@ -226,14 +229,21 @@ func (n *Node) TCPAddr() string  { return n.tcp.Addr() }
 func (n *Node) UDPAddr() string  { return n.udp.Addr() }
 func (n *Node) GRPCAddr() string { return n.grpcLn.Addr().String() }
 
-// stopHTTP drains in-flight requests. If the window expires (for example a
-// client opened a connection and never sent a request: net/http treats such
-// "new" connections as busy for 5 s), it force-closes everything.
+// stopHTTP drains in-flight requests. If the window expires it force-closes
+// every connection. That is only an error if a request was still being
+// served: connections that were idle or had not yet sent a request (net/http
+// treats those as busy for 5 s) lose nothing when closed. See connTracker.
 func (n *Node) stopHTTP(ctx context.Context) error {
-	if err := n.httpSrv.Shutdown(ctx); err != nil {
-		_ = n.httpSrv.Close()
-		return fmt.Errorf("http forced close: %w", err)
+	err := n.httpSrv.Shutdown(ctx)
+	if err == nil {
+		return nil
 	}
+	active := n.httpConns.active()
+	_ = n.httpSrv.Close()
+	if active > 0 {
+		return fmt.Errorf("http forced close with %d request(s) in flight: %w", active, err)
+	}
+	n.log.Debug("http shutdown window expired with no request in flight; closed idle connections")
 	return nil
 }
 
