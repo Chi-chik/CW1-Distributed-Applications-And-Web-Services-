@@ -1,6 +1,6 @@
 # CW2 implementation log (100872005)
 
-Focus: Weeks 6 to 10, building on the submitted CW1 foundation. CW1 history remains in the CW1 submission.
+Focus: Weeks 6 to 10, building on the submitted CW1 foundation. CW1 history remains in the CW1 submission; the CW1 log as submitted is kept in `docs/cw1-implementation-log.md`.
 
 ## Continuity from CW1
 
@@ -69,6 +69,6 @@ None received for CW2.
 
 ## AI use
 
-13 November 2026: I used Claude (Anthropic) to check the brief against my repository, prepare the five-commit history, diagnose and fix the go.sum checksum error, render `docs/architecture.md` to PNG and PDF, arrange the evidence folders, draft this log, and draft `cw1-commentary.pdf`, which I reviewed. The test results, per-week test runs and the 13 November demo transcript were produced by Claude running `make check`, `make race`, `go test -v` and `scripts/demo-cw1.sh` on my Mac at my direction; the outputs are those commands' real output, unedited. It did not write the Go code, the tests, or their results. I checked every file it produced.
+13 November 2026: I used Claude (Anthropic) to check the brief against my repository, prepare the five-commit history, diagnose and fix the go.sum checksum error, render `docs/architecture.md` to PNG and PDF, arrange the evidence folders, draft this log, and draft `cw1-commentary.pdf`, which I reviewed. The test results, per-week test runs and the 13 November demo transcript were produced by Claude running `make check`, `make race`, `go test -v` and `scripts/demo-cw1.sh` on my Mac at my direction; the outputs are those commands' real output, unedited. It did not write the Go code, the tests, or their results. I checked every file it produced. Later on 13 November I also used Claude to re-run the failing integration test, diagnose its cause and add the re-run results to `docs/test-results.txt` and this log; the source code was not changed. Claude also added the note in `repository.txt` listing which files in the zip differ from `final-cw1`, and rebuilt the submission zip with the correct `100872005_6CC545_CW1/` folder layout and without the `.git` directory; I checked the archive against the tag before submitting.
 
 28 December 2026: Grok Cursor were used to correct those documents.
