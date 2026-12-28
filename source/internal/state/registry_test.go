@@ -203,3 +203,50 @@ func TestRegistryPublishesAfterUnlocking(t *testing.T) {
 		t.Fatalf("published %d events, want 3", st.Published)
 	}
 }
+
+func gossipPeer(id string, inc int64, hb uint64) Peer {
+	return Peer{ID: id, Addrs: Addresses{GRPC: "10.0.0.1:9090"}, Incarnation: inc, Heartbeat: hb}
+}
+
+func TestMergePeerVersionRules(t *testing.T) {
+	now, advance := clock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	r := NewRegistry("self", now)
+	ttl := 5 * time.Second
+
+	if j, _, _ := r.MergePeer(gossipPeer("n2", 100, 1), ttl); !j {
+		t.Fatal("unknown peer should join")
+	}
+	if _, u, _ := r.MergePeer(gossipPeer("n2", 100, 1), ttl); u {
+		t.Fatal("equal version must not update")
+	}
+	advance(4 * time.Second)
+	if _, u, _ := r.MergePeer(gossipPeer("n2", 100, 5), ttl); !u {
+		t.Fatal("higher heartbeat should update")
+	}
+	if _, u, _ := r.MergePeer(gossipPeer("n2", 100, 3), ttl); u {
+		t.Fatal("stale heartbeat must be ignored")
+	}
+	// Restart: new incarnation with heartbeat reset to 0 still wins.
+	if _, u, _ := r.MergePeer(gossipPeer("n2", 200, 0), ttl); !u {
+		t.Fatal("new incarnation must win despite lower heartbeat")
+	}
+	if _, _, _ = r.MergePeer(gossipPeer("self", 999, 999), ttl); len(r.Peers()) != 1 {
+		t.Fatal("record about ourselves must be ignored")
+	}
+	// No fresh heartbeat for longer than ttl -> expires.
+	advance(6 * time.Second)
+	if gone := r.ExpirePeers(); len(gone) != 1 || gone[0] != "n2" {
+		t.Fatalf("expected n2 to expire, got %v", gone)
+	}
+	// A slower node still gossips n2's last version: it must not resurrect.
+	if j, _, _ := r.MergePeer(gossipPeer("n2", 200, 0), ttl); j {
+		t.Fatal("stale gossip resurrected an expired peer")
+	}
+	// A genuinely newer heartbeat (n2 is alive after all) readmits it.
+	if j, _, _ := r.MergePeer(gossipPeer("n2", 200, 1), ttl); !j {
+		t.Fatal("newer version should readmit the peer")
+	}
+	if _, _, err := r.MergePeer(Peer{ID: "BAD"}, ttl); !errors.Is(err, ErrInvalid) {
+		t.Fatal("invalid gossip record accepted")
+	}
+}

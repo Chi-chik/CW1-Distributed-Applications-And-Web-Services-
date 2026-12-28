@@ -1,34 +1,56 @@
-6CC545 CW1 — test results
-Student: 100872005
-Produced: 2026-11-13 18:06 UTC, go1.27.4, darwin/arm64
+6CC545 CW2 test results (100872005)
+Produced 28 December 2026 from a clean copy of the final-cw2 source, go1.27.5 linux/amd64. Output unedited.
 
-=== make check (go vet + go test ./... -count=1) ===
-go vet ./...
-go: downloading golang.org/x/text v0.17.0
-go test ./... -count=1 -timeout 60s
+$ go vet ./...
+(no findings)
+
+$ go test -count=1 ./...
 ?   	p2pfs/cmd/node	[no test files]
 ?   	p2pfs/cmd/p2pctl	[no test files]
 ?   	p2pfs/gen/peerv1	[no test files]
-ok  	p2pfs/internal/config	0.779s
-ok  	p2pfs/internal/httpapi	0.615s
-ok  	p2pfs/internal/ipc	2.142s
+ok  	p2pfs/internal/config	0.007s
+ok  	p2pfs/internal/events	0.007s
+ok  	p2pfs/internal/gossip	0.004s
+ok  	p2pfs/internal/httpapi	0.008s
+ok  	p2pfs/internal/ipc	1.180s
+ok  	p2pfs/internal/node	2.689s
+ok  	p2pfs/internal/rpc	0.012s
+ok  	p2pfs/internal/security	0.024s
+?   	p2pfs/internal/security/testpki	[no test files]
+ok  	p2pfs/internal/state	0.017s
+ok  	p2pfs/internal/storage	0.728s
+ok  	p2pfs/internal/syncer	0.009s
+
+$ go test -race -count=1 ./...
+?   	p2pfs/cmd/node	[no test files]
+?   	p2pfs/cmd/p2pctl	[no test files]
+?   	p2pfs/gen/peerv1	[no test files]
+ok  	p2pfs/internal/config	1.013s
+ok  	p2pfs/internal/events	1.015s
+ok  	p2pfs/internal/gossip	1.018s
+ok  	p2pfs/internal/httpapi	1.031s
+ok  	p2pfs/internal/ipc	2.198s
 --- FAIL: TestIntegratedTwoNodeFlowOverREST (2.01s)
-    node_test.go:42: Run returned stop http: context deadline exceeded
+    node_test.go:42: Run returned stop http: http forced close: context deadline exceeded
 FAIL
-FAIL	p2pfs/internal/node	3.234s
-ok  	p2pfs/internal/rpc	0.437s
-ok  	p2pfs/internal/state	0.196s
+FAIL	p2pfs/internal/node	4.793s
+ok  	p2pfs/internal/rpc	1.032s
+ok  	p2pfs/internal/security	1.119s
+?   	p2pfs/internal/security/testpki	[no test files]
+ok  	p2pfs/internal/state	1.076s
+ok  	p2pfs/internal/storage	1.789s
+ok  	p2pfs/internal/syncer	1.020s
 FAIL
-make: *** [test] Error 1
 
-=== make race (go test -race ./... -count=1) ===
-go test -race ./... -count=1 -timeout 120s
-?   	p2pfs/cmd/node	[no test files]
-?   	p2pfs/cmd/p2pctl	[no test files]
-?   	p2pfs/gen/peerv1	[no test files]
-ok  	p2pfs/internal/config	1.371s
-ok  	p2pfs/internal/httpapi	1.582s
-ok  	p2pfs/internal/ipc	2.395s
-ok  	p2pfs/internal/node	1.492s
-ok  	p2pfs/internal/rpc	1.746s
-ok  	p2pfs/internal/state	1.954s
+$ go test -count=1 -v ./... | grep -c "^--- PASS"
+89
+$ go test -count=1 -v ./... | grep -c "^--- FAIL"
+0
+
+# Known issue: internal/node shutdown tests fail intermittently, mostly under -race.
+# 20 runs each:
+#   TestEventStreamToTwoClients (no -race):  20 PASS: 
+#   TestEventStreamToTwoClients -race:  2 FAIL:  18 PASS: 
+#   TestIntegratedTwoNodeFlowOverREST (no -race):  20 PASS: 
+#   TestIntegratedTwoNodeFlowOverREST -race:  7 FAIL:  13 PASS: 
+# The failure is 'Run returned stop http: ... context deadline exceeded' (a shutdown timeout); the race detector reports no data race.

@@ -26,8 +26,7 @@ x-node: &node
   stop_grace_period: 10s                 # > NODE_SHUTDOWN_TIMEOUT so shutdown can drain
   networks: [p2p]
   env_file:
-    - path: .env                         # optional overrides (copy .env.example)
-      required: false
+    - .env                               # copy .env.example; Compose 2.17 needs the file to exist
 
 x-env: &env
   NODE_TLS_CA: /certs/ca.pem

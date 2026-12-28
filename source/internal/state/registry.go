@@ -84,6 +84,10 @@ type Registry struct {
 	self  SelfInfo
 	peers map[string]Peer
 	files map[string]FileMeta
+	// dead remembers the last version of each expired peer, so stale gossip
+	// from slower nodes can't resurrect it. Only a strictly newer version (a
+	// fresh heartbeat or a restart) readmits it.
+	dead map[string]Peer
 }
 
 // NewRegistry creates state for the node with the given ID.
@@ -97,6 +101,7 @@ func NewRegistry(nodeID string, now func() time.Time) *Registry {
 		self:  SelfInfo{ID: nodeID, Status: StatusActive, UpdatedAt: now().UTC()},
 		peers: make(map[string]Peer),
 		files: make(map[string]FileMeta),
+		dead:  make(map[string]Peer),
 	}
 }
 
@@ -170,6 +175,52 @@ func (r *Registry) addPeerLocked(p Peer) (Peer, error) {
 	return p, nil
 }
 
+// MergePeer applies one gossip record. A record about this node is ignored
+// (nobody else is an authority on us). A record about an unknown peer adds it
+// with an expiry; a record with a newer (incarnation, heartbeat) refreshes
+// addresses, digest, lastSeen and expiry. Older or equal records change
+// nothing, so stale gossip can't resurrect or roll back a peer.
+func (r *Registry) MergePeer(p Peer, ttl time.Duration) (joined, updated bool, err error) {
+	if err := p.Validate(); err != nil {
+		return false, false, err
+	}
+	r.mu.Lock()
+	if p.ID == r.self.ID {
+		r.mu.Unlock()
+		return false, false, nil
+	}
+	now := r.now().UTC()
+	cur, known := r.peers[p.ID]
+	if d, wasDead := r.dead[p.ID]; !known && wasDead && !p.NewerThan(d) {
+		r.mu.Unlock()
+		return false, false, nil // an echo of a peer we already declared dead
+	}
+	switch {
+	case !known:
+		delete(r.dead, p.ID)
+		if len(r.peers) >= MaxPeers {
+			r.mu.Unlock()
+			return false, false, fmt.Errorf("%w: peer table full (%d)", ErrConflict, MaxPeers)
+		}
+		p.Source, p.AddedAt, p.LastSeen, p.ExpiresAt = "gossip", now, now, now.Add(ttl)
+		r.peers[p.ID] = p
+		joined = true
+	case p.NewerThan(cur):
+		cur.Addrs, cur.Incarnation, cur.Heartbeat, cur.FilesDigest = p.Addrs, p.Incarnation, p.Heartbeat, p.FilesDigest
+		cur.LastSeen = now
+		if !cur.ExpiresAt.IsZero() || cur.Source == "gossip" {
+			cur.ExpiresAt = now.Add(ttl)
+		}
+		r.peers[p.ID] = cur
+		updated = true
+	}
+	r.mu.Unlock()
+	if joined {
+		r.pub.Publish(events.PeerJoined, p.ID, map[string]string{"source": "gossip"})
+	}
+	return joined, updated, nil
+}
+
 // TouchPeer records that we heard from a peer, extending its expiry.
 func (r *Registry) TouchPeer(id string, ttl time.Duration) error {
 	r.mu.Lock()
@@ -205,6 +256,9 @@ func (r *Registry) expirePeersLocked() []string {
 		if !p.ExpiresAt.IsZero() && now.After(p.ExpiresAt) {
 			delete(r.peers, id)
 			gone = append(gone, id)
+			if p.Incarnation > 0 && len(r.dead) < MaxPeers {
+				r.dead[id] = p
+			}
 		}
 	}
 	sort.Strings(gone)

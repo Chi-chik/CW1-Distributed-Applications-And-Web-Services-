@@ -18,7 +18,7 @@ Problems recorded this week:
 
 ## 27 Dec 2026: Week 7 (`week07`)
 
-Committed on 27 December 2026; the storage code was written as part of the CW2 work before 26 December and is being committed in stages.
+Committed on 27 December 2026. I applied the storage code and made this commit.
 
 Added `internal/storage`: files are confined to one directory with allow-listed names and a size cap, written to a temporary file, hashed with SHA-256 as they are written, fsynced and then renamed into place, so readers never see a partial file. REST `PUT /v1/files/{name}` uploads content and `GET` returns it; an optional `X-Content-SHA256` header is checked before commit. Registry updates happen inside the storage commit lock, so disk and metadata cannot diverge. Reasoning in `learning/week07.md`; evidence in `evidence/week07/`.
 
@@ -50,10 +50,25 @@ Problems recorded this week:
 - **Late mTLS rejection:** with TLS 1.3 a rejected client certificate is reported on the first read, not on `Dial`, so the tests check the first RPC.
 - **Evidence:** the original Week 9 snapshot contained a security transcript dated 21 October 2026. It was not committed. A live security run from the finished tree (26 Dec) is in `evidence/final-acceptance/week09-security.txt`.
 
+## 28 Dec 2026: Week 10 and final integration (`week10`)
+
+Committed on 28 December 2026. I applied this code and made this commit.
+
+Gossip membership with stale-peer expiry and re-announcement, a streaming `FetchFile` RPC over mutual TLS, size and SHA-256 verification before an atomic commit, a syncer that compares local and remote metadata, and a deterministic conflict rule (newest timestamp wins; on a tie, the greater SHA-256). Includes the Compose 2.17 fixes for `env_file` and the demo health wait. Automated test: `TestThreeNodeDiscoveryTransferConflictAndRecovery`; Compose demo: `evidence/week10/week10-p2p-compose.txt`.
+
+Problems recorded this week:
+
+- **Dead peers resurrected by stale gossip:** fixed by remembering expired versions (`TestMergePeerVersionRules`).
+- **Demo health wait:** `scripts/demo-cw2.sh` used `docker compose ps --format "{{.Health}}"`, which Compose 2.17 cannot parse; it now uses `docker inspect` per container.
+- **Deletes do not propagate:** accepted as residual risk (no tombstones); listed in `docs/threat-model.md`.
+- **Shutdown failure still open:** two `internal/node` tests still fail intermittently with a shutdown timeout, mostly under `-race` (2 and 7 of 20 runs on 28 Dec). No data race is reported. Recorded in `docs/test-results.txt`.
+
 ## Feedback acted upon
 
 None received for CW2.
 
 ## AI use
 
-AI tools were used to draft and correct those documents.
+13 November 2026: I used Claude (Anthropic) to check the brief against my repository, prepare the five-commit history, diagnose and fix the go.sum checksum error, render `docs/architecture.md` to PNG and PDF, arrange the evidence folders, draft this log, and draft `cw1-commentary.pdf`, which I reviewed. The test results, per-week test runs and the 13 November demo transcript were produced by Claude running `make check`, `make race`, `go test -v` and `scripts/demo-cw1.sh` on my Mac at my direction; the outputs are those commands' real output, unedited. It did not write the Go code, the tests, or their results. I checked every file it produced.
+
+28 December 2026: Grok Cursor were used to correct those documents.

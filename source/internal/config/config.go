@@ -37,6 +37,14 @@ type Config struct {
 	JWTIssuer    string
 	JWTAudience  string
 	RateLimitRPS int // per-client REST requests per second (0 = off)
+
+	// Peer-to-peer. GossipInterval 0 = CW1 mode: -peer entries are permanent
+	// static peers. Otherwise they are only bootstrap seeds and membership is
+	// maintained by gossip.
+	GossipInterval time.Duration
+	PeerTTL        time.Duration // a peer with no fresh heartbeat for this long expires
+	SyncInterval   time.Duration // 0 disables file synchronisation
+	AdvertiseHost  string        // host other nodes use to reach us (default: node ID, or 127.0.0.1 for loopback listeners)
 }
 
 // PeerSpec is a statically configured peer (manual bootstrap).
@@ -144,6 +152,10 @@ func Parse(args []string, getenv func(string) string, out io.Writer) (Config, er
 	fs.StringVar(&c.JWTIssuer, "jwt-issuer", env("NODE_JWT_ISSUER", "p2pfs-dev"), "required token issuer")
 	fs.StringVar(&c.JWTAudience, "jwt-audience", env("NODE_JWT_AUDIENCE", "p2pfs"), "required token audience")
 	fs.IntVar(&c.RateLimitRPS, "rate-limit", envInt("NODE_RATE_LIMIT", 50), "REST requests/second per client IP (0 disables)")
+	fs.DurationVar(&c.GossipInterval, "gossip-interval", envDur("NODE_GOSSIP_INTERVAL", time.Second), "gossip period; 0 = static peers only (env NODE_GOSSIP_INTERVAL)")
+	fs.DurationVar(&c.PeerTTL, "peer-ttl", envDur("NODE_PEER_TTL", 5*time.Second), "expire peers without a fresh heartbeat (env NODE_PEER_TTL)")
+	fs.DurationVar(&c.SyncInterval, "sync-interval", envDur("NODE_SYNC_INTERVAL", 2*time.Second), "file sync period; 0 disables (env NODE_SYNC_INTERVAL)")
+	fs.StringVar(&c.AdvertiseHost, "advertise-host", env("NODE_ADVERTISE_HOST", ""), "host peers should dial (env NODE_ADVERTISE_HOST)")
 	var peers peerFlags
 	fs.Var(&peers, "peer", "static peer, repeatable: id,grpc=h:p,tcp=h:p,udp=h:p (env NODE_PEERS, ';'-separated)")
 	fs.DurationVar(&c.ShutdownTimeout, "shutdown-timeout", envDur("NODE_SHUTDOWN_TIMEOUT", 5*time.Second), "max time to drain on shutdown")
@@ -202,6 +214,12 @@ func (c Config) Validate() error {
 				errs = append(errs, fmt.Errorf("-%s is required unless -insecure is set", f[0]))
 			}
 		}
+	}
+	if c.GossipInterval < 0 || c.SyncInterval < 0 {
+		errs = append(errs, errors.New("intervals must not be negative"))
+	}
+	if c.GossipInterval > 0 && c.PeerTTL < 3*c.GossipInterval {
+		errs = append(errs, fmt.Errorf("peer-ttl %s must be at least 3x gossip-interval %s, or healthy peers will flap", c.PeerTTL, c.GossipInterval))
 	}
 	if c.RateLimitRPS < 0 || c.RateLimitRPS > 10_000 {
 		errs = append(errs, fmt.Errorf("rate limit %d out of range [0, 10000]", c.RateLimitRPS))

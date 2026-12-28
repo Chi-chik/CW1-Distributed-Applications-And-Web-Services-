@@ -43,6 +43,20 @@ type Peer struct {
 	AddedAt   time.Time `json:"addedAt"`
 	LastSeen  time.Time `json:"lastSeen"`
 	ExpiresAt time.Time `json:"expiresAt,omitempty"` // zero for static peers
+
+	// Gossip version: (Incarnation, Heartbeat) only ever increases for a
+	// live node. Incarnation is its start time; Heartbeat ticks each round.
+	Incarnation int64  `json:"incarnation,omitempty"`
+	Heartbeat   uint64 `json:"heartbeat,omitempty"`
+	FilesDigest string `json:"filesDigest,omitempty"`
+}
+
+// NewerThan reports whether p's gossip version is strictly greater than q's.
+func (p Peer) NewerThan(q Peer) bool {
+	if p.Incarnation != q.Incarnation {
+		return p.Incarnation > q.Incarnation
+	}
+	return p.Heartbeat > q.Heartbeat
 }
 
 // FileMeta describes one file held by a node.

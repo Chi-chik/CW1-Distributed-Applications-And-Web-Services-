@@ -1,0 +1,273 @@
+# Week 8 Compose evidence
+# Captured 2026-12-26T13:39Z on Darwin/arm64
+# Image built from the real Dockerfile (golang:1.24-bookworm -> distroless/static-debian12:nonroot)
+
+$ docker compose version
+Docker Compose version v2.17.3
+
+$ docker compose config
+name: p2pfs
+services:
+  node1:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    cap_drop:
+    - ALL
+    environment:
+      NODE_ID: node1
+      NODE_JWT_PUBLIC_KEY: /certs/jwt-public.pem
+      NODE_PEERS: node2,grpc=node2:9090,tcp=node2:7070,udp=node2:7070;node3,grpc=node3:9090,tcp=node3:7070,udp=node3:7070
+      NODE_TLS_CA: /certs/ca.pem
+      NODE_TLS_CERT: /certs/node.pem
+      NODE_TLS_KEY: /certs/node-key.pem
+    hostname: node1
+    image: p2pfs-node:dev
+    networks:
+      p2p: null
+    ports:
+    - mode: ingress
+      host_ip: 127.0.0.1
+      target: 8080
+      published: "8081"
+      protocol: tcp
+    read_only: true
+    restart: unless-stopped
+    security_opt:
+    - no-new-privileges:true
+    stop_grace_period: 10s
+    volumes:
+    - type: volume
+      source: node1-data
+      target: /data
+      volume: {}
+    - type: bind
+      source: ./certs/ca.pem
+      target: /certs/ca.pem
+      read_only: true
+      bind:
+        create_host_path: true
+    - type: bind
+      source: ./certs/jwt-public.pem
+      target: /certs/jwt-public.pem
+      read_only: true
+      bind:
+        create_host_path: true
+    - type: bind
+      source: ./certs/node1.pem
+      target: /certs/node.pem
+      read_only: true
+      bind:
+        create_host_path: true
+    - type: bind
+      source: ./certs/node1-key.pem
+      target: /certs/node-key.pem
+      read_only: true
+      bind:
+        create_host_path: true
+  node2:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    cap_drop:
+    - ALL
+    environment:
+      NODE_ID: node2
+      NODE_JWT_PUBLIC_KEY: /certs/jwt-public.pem
+      NODE_PEERS: node1,grpc=node1:9090,tcp=node1:7070,udp=node1:7070;node3,grpc=node3:9090,tcp=node3:7070,udp=node3:7070
+      NODE_TLS_CA: /certs/ca.pem
+      NODE_TLS_CERT: /certs/node.pem
+      NODE_TLS_KEY: /certs/node-key.pem
+    hostname: node2
+    image: p2pfs-node:dev
+    networks:
+      p2p: null
+    ports:
+    - mode: ingress
+      host_ip: 127.0.0.1
+      target: 8080
+      published: "8082"
+      protocol: tcp
+    read_only: true
+    restart: unless-stopped
+    security_opt:
+    - no-new-privileges:true
+    stop_grace_period: 10s
+    volumes:
+    - type: volume
+      source: node2-data
+      target: /data
+      volume: {}
+    - type: bind
+      source: ./certs/ca.pem
+      target: /certs/ca.pem
+      read_only: true
+      bind:
+        create_host_path: true
+    - type: bind
+      source: ./certs/jwt-public.pem
+      target: /certs/jwt-public.pem
+      read_only: true
+      bind:
+        create_host_path: true
+    - type: bind
+      source: ./certs/node2.pem
+      target: /certs/node.pem
+      read_only: true
+      bind:
+        create_host_path: true
+    - type: bind
+      source: ./certs/node2-key.pem
+      target: /certs/node-key.pem
+      read_only: true
+      bind:
+        create_host_path: true
+  node3:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    cap_drop:
+    - ALL
+    environment:
+      NODE_ID: node3
+      NODE_JWT_PUBLIC_KEY: /certs/jwt-public.pem
+      NODE_PEERS: node1,grpc=node1:9090,tcp=node1:7070,udp=node1:7070;node2,grpc=node2:9090,tcp=node2:7070,udp=node2:7070
+      NODE_TLS_CA: /certs/ca.pem
+      NODE_TLS_CERT: /certs/node.pem
+      NODE_TLS_KEY: /certs/node-key.pem
+    hostname: node3
+    image: p2pfs-node:dev
+    networks:
+      p2p: null
+    ports:
+    - mode: ingress
+      host_ip: 127.0.0.1
+      target: 8080
+      published: "8083"
+      protocol: tcp
+    read_only: true
+    restart: unless-stopped
+    security_opt:
+    - no-new-privileges:true
+    stop_grace_period: 10s
+    volumes:
+    - type: volume
+      source: node3-data
+      target: /data
+      volume: {}
+    - type: bind
+      source: ./certs/ca.pem
+      target: /certs/ca.pem
+      read_only: true
+      bind:
+        create_host_path: true
+    - type: bind
+      source: ./certs/jwt-public.pem
+      target: /certs/jwt-public.pem
+      read_only: true
+      bind:
+        create_host_path: true
+    - type: bind
+      source: ./certs/node3.pem
+      target: /certs/node.pem
+      read_only: true
+      bind:
+        create_host_path: true
+    - type: bind
+      source: ./certs/node3-key.pem
+      target: /certs/node-key.pem
+      read_only: true
+      bind:
+        create_host_path: true
+networks:
+  p2p:
+    name: p2pfs_p2p
+    driver: bridge
+volumes:
+  node1-data:
+    name: p2pfs_node1-data
+  node2-data:
+    name: p2pfs_node2-data
+  node3-data:
+    name: p2pfs_node3-data
+x-env:
+  NODE_JWT_PUBLIC_KEY: /certs/jwt-public.pem
+  NODE_TLS_CA: /certs/ca.pem
+  NODE_TLS_CERT: /certs/node.pem
+  NODE_TLS_KEY: /certs/node-key.pem
+x-node:
+  build:
+    context: .
+    dockerfile: Dockerfile
+  cap_drop:
+  - ALL
+  env_file:
+  - .env
+  image: p2pfs-node:dev
+  networks:
+  - p2p
+  read_only: true
+  restart: unless-stopped
+  security_opt:
+  - no-new-privileges:true
+  stop_grace_period: 10s
+
+$ docker compose ps
+NAME                IMAGE               COMMAND                 SERVICE             CREATED              STATUS                        PORTS
+p2pfs-node1-1       p2pfs-node:dev      "/usr/local/bin/node"   node1               About a minute ago   Up About a minute (healthy)   7070/tcp, 9090/tcp, 7070/udp, 127.0.0.1:8081->8080/tcp
+p2pfs-node2-1       p2pfs-node:dev      "/usr/local/bin/node"   node2               About a minute ago   Up About a minute (healthy)   7070/tcp, 9090/tcp, 7070/udp, 127.0.0.1:8082->8080/tcp
+p2pfs-node3-1       p2pfs-node:dev      "/usr/local/bin/node"   node3               About a minute ago   Up About a minute (healthy)   7070/tcp, 9090/tcp, 7070/udp, 127.0.0.1:8083->8080/tcp
+
+$ docker inspect (user, read-only rootfs, published ports)
+node1 user=65532:65532 readonly=true ports={"7070/tcp":null,"7070/udp":null,"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"8081"}],"9090/tcp":null}
+node2 user=65532:65532 readonly=true ports={"7070/tcp":null,"7070/udp":null,"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"8082"}],"9090/tcp":null}
+node3 user=65532:65532 readonly=true ports={"7070/tcp":null,"7070/udp":null,"8080/tcp":[{"HostIp":"127.0.0.1","HostPort":"8083"}],"9090/tcp":null}
+
+$ curl --cacert certs/ca.pem https://localhost:808N/healthz
+-- :8081 --
+{
+  "status": "ok",
+  "nodeId": "node1",
+  "uptimeSeconds": 63,
+  "time": "2026-12-26T13:39:35Z"
+}
+
+-- :8082 --
+{
+  "status": "ok",
+  "nodeId": "node2",
+  "uptimeSeconds": 63,
+  "time": "2026-12-26T13:39:35Z"
+}
+
+-- :8083 --
+{
+  "status": "ok",
+  "nodeId": "node3",
+  "uptimeSeconds": 63,
+  "time": "2026-12-26T13:39:35Z"
+}
+
+# Week 8 continued: three distinct identities
+
+-- GET /v1/node :8081 --
+{
+  "id": "node1",
+  "status": "active",
+  "updatedAt": "2026-12-26T13:38:31.85016384Z"
+}
+
+-- GET /v1/node :8082 --
+{
+  "id": "node2",
+  "status": "active",
+  "updatedAt": "2026-12-26T13:38:31.85562284Z"
+}
+
+-- GET /v1/node :8083 --
+{
+  "id": "node3",
+  "status": "active",
+  "updatedAt": "2026-12-26T13:38:31.844210548Z"
+}
+

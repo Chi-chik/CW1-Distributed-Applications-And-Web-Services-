@@ -38,8 +38,11 @@ var prefixPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{0,128}$`)
 // Server implements peerv1.PeerServiceServer on top of the registry.
 type Server struct {
 	peerv1.UnimplementedPeerServiceServer // forward compatibility: new RPCs return Unimplemented
-	Reg                                   *state.Registry
-	Started                               time.Time
+
+	Reg      *state.Registry
+	Started  time.Time
+	OnGossip GossipHandler // nil: Gossip returns UNIMPLEMENTED
+	Open     FileOpener    // nil: FetchFile returns UNIMPLEMENTED
 }
 
 // GetNodeInfo returns this node's identity and a state summary.
@@ -105,6 +108,7 @@ func NewGRPCServer(log *slog.Logger, extra ...grpc.ServerOption) *grpc.Server {
 		grpc.MaxSendMsgSize(MaxMsgBytes),
 		grpc.ConnectionTimeout(5 * time.Second),
 		grpc.ChainUnaryInterceptor(unaryInterceptor(log)),
+		grpc.ChainStreamInterceptor(streamInterceptor(log)),
 	}
 	return grpc.NewServer(append(opts, extra...)...)
 }

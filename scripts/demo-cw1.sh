@@ -11,8 +11,8 @@ LOGS=$(mktemp -d)
 go build -o "$BIN/node" ./cmd/node && go build -o "$BIN/p2pctl" ./cmd/p2pctl || exit 1
 
 DATA=$(mktemp -d)
-N1="-insecure -data $DATA/node1 -id node1 -http 127.0.0.1:8081 -tcp 127.0.0.1:7081 -udp 127.0.0.1:7081 -grpc 127.0.0.1:9081"
-N2="-insecure -data $DATA/node2 -id node2 -http 127.0.0.1:8082 -tcp 127.0.0.1:7082 -udp 127.0.0.1:7082 -grpc 127.0.0.1:9082"
+N1="-insecure -gossip-interval 0 -sync-interval 0 -data $DATA/node1 -id node1 -http 127.0.0.1:8081 -tcp 127.0.0.1:7081 -udp 127.0.0.1:7081 -grpc 127.0.0.1:9081"
+N2="-insecure -gossip-interval 0 -sync-interval 0 -data $DATA/node2 -id node2 -http 127.0.0.1:8082 -tcp 127.0.0.1:7082 -udp 127.0.0.1:7082 -grpc 127.0.0.1:9082"
 P2="node2,tcp=127.0.0.1:7082,udp=127.0.0.1:7082,grpc=127.0.0.1:9082"
 P1="node1,tcp=127.0.0.1:7081,udp=127.0.0.1:7081,grpc=127.0.0.1:9081"
 

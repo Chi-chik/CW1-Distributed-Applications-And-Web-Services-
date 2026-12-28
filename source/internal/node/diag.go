@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"p2pfs/internal/events"
+	"p2pfs/internal/gossip"
+	"p2pfs/internal/syncer"
 )
 
 // eventCounter is a bus subscriber that tallies events by type.
@@ -49,12 +51,15 @@ type Diagnostics struct {
 	Goroutines    int                    `json:"goroutines"`
 	Events        events.Stats           `json:"events"`
 	EventCounts   map[events.Type]uint64 `json:"eventCounts"`
+	Gossip        *gossip.Stats          `json:"gossip,omitempty"`
+	Sync          *syncer.Stats          `json:"sync,omitempty"`
+	FilesDigest   string                 `json:"filesDigest"`
 }
 
 // Diagnostics reports peer, file and event counts.
 func (n *Node) Diagnostics() any {
 	snap := n.reg.Snapshot()
-	return Diagnostics{
+	d := Diagnostics{
 		NodeID:        n.cfg.NodeID,
 		UptimeSeconds: int64(time.Since(n.started).Seconds()),
 		Peers:         len(snap.Peers),
@@ -62,5 +67,15 @@ func (n *Node) Diagnostics() any {
 		Goroutines:    runtime.NumGoroutine(),
 		Events:        n.bus.Stats(),
 		EventCounts:   n.counts.snapshot(),
+		FilesDigest:   n.filesDigest(),
 	}
+	if n.gossip != nil {
+		st := n.gossip.Stats()
+		d.Gossip = &st
+	}
+	if n.syncer != nil {
+		st := n.syncer.Stats()
+		d.Sync = &st
+	}
+	return d
 }

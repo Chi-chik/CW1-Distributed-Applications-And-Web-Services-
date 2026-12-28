@@ -19,12 +19,14 @@ import (
 	"p2pfs/gen/peerv1"
 	"p2pfs/internal/config"
 	"p2pfs/internal/events"
+	"p2pfs/internal/gossip"
 	"p2pfs/internal/httpapi"
 	"p2pfs/internal/ipc"
 	"p2pfs/internal/rpc"
 	"p2pfs/internal/security"
 	"p2pfs/internal/state"
 	"p2pfs/internal/storage"
+	"p2pfs/internal/syncer"
 )
 
 // component is anything the node starts and stops.
@@ -42,18 +44,21 @@ type Node struct {
 	reg     *state.Registry
 	mat     *security.Material // nil in insecure mode
 
-	httpLn  net.Listener
-	httpSrv *http.Server
-	tcp     *ipc.TCPServer
-	udp     *ipc.UDPServer
-	grpcLn  net.Listener
-	grpcSrv *grpc.Server
-	pool    *rpc.Pool
-	store   *storage.Store
-	bus     *events.Bus
-	counts  *eventCounter
-	bgCtx   context.Context // cancelled when the node stops; for background loops
-	bgStop  context.CancelFunc
+	httpLn      net.Listener
+	httpSrv     *http.Server
+	tcp         *ipc.TCPServer
+	udp         *ipc.UDPServer
+	grpcLn      net.Listener
+	grpcSrv     *grpc.Server
+	pool        *rpc.Pool
+	store       *storage.Store
+	bus         *events.Bus
+	gossip      *gossip.Engine
+	syncer      *syncer.Syncer
+	incarnation int64
+	counts      *eventCounter
+	bgCtx       context.Context // cancelled when the node stops; for background loops
+	bgStop      context.CancelFunc
 
 	components []component
 }
@@ -146,8 +151,13 @@ func New(cfg config.Config, log *slog.Logger) (n *Node, err error) {
 		n.pool = rpc.NewPool(nil)
 	}
 
-	// Manual bootstrap: statically configured peers never expire.
-	for _, ps := range cfg.Peers {
+	// CW1 mode (no gossip): configured peers are permanent static peers.
+	// With gossip they are only seeds; membership comes from gossip.
+	staticPeers := cfg.Peers
+	if cfg.GossipInterval > 0 {
+		staticPeers = nil
+	}
+	for _, ps := range staticPeers {
 		if _, err := n.reg.AddPeer(state.Peer{ID: ps.ID, Source: "static",
 			Addrs: state.Addresses{HTTP: ps.HTTP, TCP: ps.TCP, UDP: ps.UDP, GRPC: ps.GRPC}}); err != nil {
 			return nil, fmt.Errorf("static peer %s: %w", ps.ID, err)
@@ -176,7 +186,13 @@ func New(cfg config.Config, log *slog.Logger) (n *Node, err error) {
 		grpcOpts = append(grpcOpts, grpc.Creds(credentials.NewTLS(mat.MutualServerTLS())))
 	}
 	n.grpcSrv = rpc.NewGRPCServer(log.With("transport", "grpc"), grpcOpts...)
-	peerv1.RegisterPeerServiceServer(n.grpcSrv, &rpc.Server{Reg: n.reg, Started: n.started})
+	n.incarnation = time.Now().UnixNano()
+	n.initP2P(cfg, log)
+	rpcSrv := &rpc.Server{Reg: n.reg, Started: n.started, Open: n.OpenFile}
+	if n.gossip != nil {
+		rpcSrv.OnGossip = n.gossip.Handle
+	}
+	peerv1.RegisterPeerServiceServer(n.grpcSrv, rpcSrv)
 
 	// Subscribers are listed first so they are stopped last: events
 	// published while the transports shut down still get logged.
@@ -195,6 +211,9 @@ func New(cfg config.Config, log *slog.Logger) (n *Node, err error) {
 		{"udp", n.udp.Serve, n.udp.Shutdown},
 		{"grpc", func() error { return n.grpcSrv.Serve(grpcLn) }, n.stopGRPC},
 	}
+	// Background loops go last so they stop first, before the servers
+	// they talk through.
+	n.components = append(n.components, n.p2pComponents()...)
 	return n, nil
 }
 
