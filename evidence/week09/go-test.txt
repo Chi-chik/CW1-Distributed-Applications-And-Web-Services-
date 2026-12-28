@@ -1,0 +1,67 @@
+# Week 9 test evidence (tag week09)
+# Produced 28 December 2026 from a clean copy of the week09 source, go1.27.5 linux/amd64. Output unedited.
+
+$ go vet ./...
+(no findings)
+
+$ go test -count=1 ./...
+?   	p2pfs/cmd/node	[no test files]
+?   	p2pfs/cmd/p2pctl	[no test files]
+?   	p2pfs/gen/peerv1	[no test files]
+ok  	p2pfs/internal/config	0.008s
+ok  	p2pfs/internal/events	0.004s
+ok  	p2pfs/internal/httpapi	0.017s
+ok  	p2pfs/internal/ipc	1.187s
+ok  	p2pfs/internal/node	0.670s
+ok  	p2pfs/internal/rpc	0.009s
+ok  	p2pfs/internal/security	0.021s
+?   	p2pfs/internal/security/testpki	[no test files]
+ok  	p2pfs/internal/state	0.015s
+ok  	p2pfs/internal/storage	0.723s
+
+$ go test -count=1 -v ./internal/security ./internal/httpapi -run "Token|JWT|TLS|Auth|Role|Cert|Identity|Rate"
+--- PASS: TestValidTokenAndRoles (0.00s)
+--- PASS: TestTokenRejections (0.01s)
+    --- PASS: TestTokenRejections/wrong_signer (0.00s)
+    --- PASS: TestTokenRejections/no_expiry (0.00s)
+    --- PASS: TestTokenRejections/unknown_role (0.00s)
+    --- PASS: TestTokenRejections/no_subject (0.00s)
+    --- PASS: TestTokenRejections/hs256_confusion (0.00s)
+    --- PASS: TestTokenRejections/expired (0.00s)
+    --- PASS: TestTokenRejections/no_iat (0.00s)
+    --- PASS: TestTokenRejections/too_long-lived (0.00s)
+    --- PASS: TestTokenRejections/garbage (0.00s)
+    --- PASS: TestTokenRejections/tampered_payload (0.00s)
+    --- PASS: TestTokenRejections/not_yet_valid (0.00s)
+    --- PASS: TestTokenRejections/wrong_audience (0.00s)
+    --- PASS: TestTokenRejections/alg_none (0.00s)
+    --- PASS: TestTokenRejections/wrong_issuer (0.00s)
+    --- PASS: TestTokenRejections/empty (0.00s)
+--- PASS: TestMutualTLSAcceptsTrustedPeerAndLearnsIdentity (0.01s)
+--- PASS: TestMutualTLSRejections (0.02s)
+    --- PASS: TestMutualTLSRejections/client_cert_from_untrusted_CA (0.00s)
+    --- PASS: TestMutualTLSRejections/no_client_cert (0.00s)
+    --- PASS: TestMutualTLSRejections/wrong_server_name_(hostname) (0.00s)
+--- PASS: TestIdentityRequiresCNInSANs (0.00s)
+ok  	p2pfs/internal/security	0.040s
+--- PASS: TestAuthMatrix (0.00s)
+    --- PASS: TestAuthMatrix/health_needs_no_token (0.00s)
+    --- PASS: TestAuthMatrix/no_token (0.00s)
+    --- PASS: TestAuthMatrix/garbage_token (0.00s)
+    --- PASS: TestAuthMatrix/reader_can_read (0.00s)
+    --- PASS: TestAuthMatrix/reader_cannot_write (0.00s)
+    --- PASS: TestAuthMatrix/writer_can_write (0.00s)
+    --- PASS: TestAuthMatrix/writer_can_read (0.00s)
+--- PASS: TestRateLimit (0.00s)
+ok  	p2pfs/internal/httpapi	0.008s
+
+$ go test -count=1 -v -run "Secure|TLS|Auth|Rogue|Untrusted|Token" ./internal/node
+--- PASS: TestSecureTwoNodeFlow (0.02s)
+--- PASS: TestSecureRejectsUntrustedAndSpoofedPeers (0.01s)
+ok  	p2pfs/internal/node	0.034s
+
+$ go test -race -count=1 ./internal/security
+ok  	p2pfs/internal/security	1.123s
+
+$ grep -rn "InsecureSkipVerify: *true" --include=*.go .
+(no matches)

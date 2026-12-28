@@ -17,8 +17,8 @@ import (
 
 func quietLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
-func testConfig(id string) config.Config {
-	return config.Config{
+func testConfig(t *testing.T, id string) config.Config {
+	return config.Config{DataDir: t.TempDir(), Insecure: true,
 		NodeID: id, HTTPAddr: "127.0.0.1:0", TCPAddr: "127.0.0.1:0", UDPAddr: "127.0.0.1:0", GRPCAddr: "127.0.0.1:0",
 		ShutdownTimeout: 2 * time.Second,
 	}
@@ -27,7 +27,7 @@ func testConfig(id string) config.Config {
 // startNode runs a node and returns a stop function that asserts a clean exit.
 func startNode(t *testing.T, id string) (*Node, func()) {
 	t.Helper()
-	n, err := New(testConfig(id), quietLogger())
+	n, err := New(testConfig(t, id), quietLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestOccupiedPortFailsAndReleasesEarlierBinds(t *testing.T) {
 	freeAddr := free.Addr().String()
 	free.Close()
 
-	cfg := testConfig("test1")
+	cfg := testConfig(t, "test1")
 	cfg.HTTPAddr = freeAddr
 	cfg.TCPAddr = busy.Addr().String()
 	if _, err := New(cfg, quietLogger()); err == nil {

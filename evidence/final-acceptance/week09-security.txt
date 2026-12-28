@@ -1,0 +1,89 @@
+# Week 9 security evidence
+# Captured 2026-12-26T13:39Z
+
+$ curl --cacert certs/ca.pem https://localhost:8081/healthz
+http 200
+{
+  "status": "ok",
+  "nodeId": "node1",
+  "uptimeSeconds": 67,
+  "time": "2026-12-26T13:39:38Z"
+}
+
+
+$ curl without --cacert (verification on; expect failure)
+curl: (60) SSL certificate problem: unable to get local issuer certificate
+More details here: https://curl.se/docs/sslcerts.html
+
+curl failed to verify the legitimacy of the server and therefore could not
+establish a secure connection to it. To learn more about this situation and
+how to fix it, please visit the web page mentioned above.
+
+$ curl --cacert certs/rogue-ca.pem (untrusted CA; expect failure)
+curl: (60) SSL certificate problem: unable to get local issuer certificate
+More details here: https://curl.se/docs/sslcerts.html
+
+curl failed to verify the legitimacy of the server and therefore could not
+establish a secure connection to it. To learn more about this situation and
+how to fix it, please visit the web page mentioned above.
+
+$ GET /v1/node with reader token
+{
+  "id": "node1",
+  "status": "active",
+  "updatedAt": "2026-12-26T13:38:31.85016384Z"
+}
+
+http 200
+
+$ PUT without token (expect 401)
+{
+  "error": {
+    "code": "unauthorised",
+    "message": "missing bearer token",
+    "requestId": "fdf40a14004faf71"
+  }
+}
+
+http 401
+
+$ PUT with reader token (expect 403)
+{
+  "error": {
+    "code": "forbidden",
+    "message": "role \"reader\" cannot perform this operation",
+    "requestId": "4fb238b81889b8ef"
+  }
+}
+
+http 403
+
+$ PUT with writer token
+{
+  "name": "week9.txt",
+  "size": 5,
+  "sha256": "6a22b023ddc22007061f3af92845fe41dbee5ebb6761ec20c5b8c0a00d403b55",
+  "owner": "node1",
+  "updatedAt": "2026-12-26T13:39:39.085Z"
+}
+
+http 201
+
+$ certs directory listing (keys stay local; not committed)
+total 128
+-rw-------@ ca-key.pem
+-rw-r--r--@ ca.pem
+-rw-r--r--@ jwt-public.pem
+-rw-------@ jwt-signing-key.pem
+-rw-r--r--@ node1-key.pem
+-rw-r--r--@ node1.pem
+-rw-r--r--@ node2-key.pem
+-rw-r--r--@ node2.pem
+-rw-r--r--@ node3-key.pem
+-rw-r--r--@ node3.pem
+-rw-------@ operator-key.pem
+-rw-r--r--@ operator.pem
+-rw-------@ rogue-ca-key.pem
+-rw-r--r--@ rogue-ca.pem
+-rw-r--r--@ rogue-node2-key.pem
+-rw-r--r--@ rogue-node2.pem

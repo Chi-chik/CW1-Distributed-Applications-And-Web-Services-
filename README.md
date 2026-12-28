@@ -1,80 +1,186 @@
-# p2pfs — 6CC545 CW1: a distributed file sharing node in Go
+# 100872005 — 6CC545 CW2: secure peer-to-peer file sharing
 
-Week-by-week build of a peer-to-peer file sharing node, following the 6CC545 syllabus. One tag per week (`week01` … `week05`, `final-cw1`), one learning note per week in `learning/`.
+Three independently configured Go nodes. After bootstrap they discover each other by gossip, accept authenticated uploads over HTTPS, replicate files over mutual TLS (SHA-256 verified before commit), resolve conflicts deterministically, and survive a peer crash and rejoin. There is no permanent coordinator.
+
+This snapshot is the `final-cw2` source. Commands below are bash on macOS or Linux. The assessed three-node path is Docker Compose.
 
 ## Prerequisites
 
-- Go 1.23+ (built and tested with 1.24)
-- Git, curl
-- Only to regenerate gRPC code: `protoc` 27.x, `protoc-gen-go` v1.34.2, `protoc-gen-go-grpc` v1.5.1
+| Tool | Version | For |
+|---|---|---|
+| Go | 1.23+ (this run used 1.27) | build, test, `p2pctl` |
+| Docker + Compose | v2 (tested with Compose 2.17.3) | three-node deployment |
+| openssl | 3.x | `scripts/gen-certs.sh` |
+| curl, sha256sum | any | demos |
 
-## Build & test
+```bash
+go version
+docker compose version
+openssl version
+curl --version
+```
+
+## Build and test (no Docker)
 
 ```bash
 cd source
-go mod download        # first time only
-make check             # go vet + go test ./...
-make race              # go test -race ./...
+go mod download
+go vet ./...
+go test ./... -count=1 -timeout 90s
+go test -race ./... -count=1 -timeout 180s
 ```
 
-Commands assume a bash shell (WSL, Git Bash, macOS or Linux).
+Expected: every package `ok` and no data race reported. Captured output: `docs/test-results.txt`.
 
-## Run two nodes
+## Certificate and token setup (once)
 
-Two terminals, from `source/`:
+Secrets are **not** in this archive. Generate development material into `./certs` (git-ignored):
+
+```bash
+scripts/gen-certs.sh
+cp .env.example .env          # Compose 2.17 requires the env file to exist
+```
+
+Creates a private CA, `node1`/`node2`/`node3` certificates (CN and DNS SAN = node ID), an operator client cert, ES256 JWT keys, and a rogue CA used only by negative tests. Never commit `certs/`. Never use these certificates outside this closed teaching environment.
+
+Mint tokens (15 minutes, maximum 1 hour):
+
+```bash
+READER=$(go -C source run ./cmd/p2pctl token -signing-key ../certs/jwt-signing-key.pem -role reader)
+WRITER=$(go -C source run ./cmd/p2pctl token -signing-key ../certs/jwt-signing-key.pem -role writer)
+```
+
+`reader` can GET everything except `/healthz` (which needs no token). `writer` can also upload, delete, and change peers or status.
+
+## Start three nodes (Docker Compose)
+
+```bash
+scripts/gen-certs.sh          # once
+cp .env.example .env          # once
+docker compose up -d --build
+docker compose ps             # wait until all three show (healthy)
+```
+
+| Node | Host (loopback only) | Inside the Compose network |
+|---|---|---|
+| node1 | `https://localhost:8081` | REST `:8080`, TCP+UDP `:7070`, gRPC `:9090` |
+| node2 | `https://localhost:8082` | same ports, own identity and volume |
+| node3 | `https://localhost:8083` | same |
+
+Identity, ports, storage and peers are environment variables in `compose.yaml`. The image is identical for every node. Host ports bind `127.0.0.1` only.
+
+Authenticated check:
+
+```bash
+curl --cacert certs/ca.pem -H "Authorization: Bearer $READER" https://localhost:8081/v1/peers
+printf 'hello' | curl --cacert certs/ca.pem -H "Authorization: Bearer $WRITER" \
+  -H 'Content-Type: application/octet-stream' -X PUT --data-binary @- \
+  https://localhost:8081/v1/files/hello.txt
+curl --cacert certs/ca.pem -H "Authorization: Bearer $READER" https://localhost:8083/v1/files
+```
+
+Expected: the upload returns `201` (or `200` on replace) with a `sha256` field. Within a few seconds node3 lists the same name and hash.
+
+Full scripted flow (discovery, transfer, conflict, stop/restart node3, rejections):
+
+```bash
+scripts/demo-cw2.sh
+```
+
+## Negative cases
+
+```bash
+# no token -> 401
+curl -s -o /dev/null -w '%{http_code}\n' --cacert certs/ca.pem -X PUT --data-binary x \
+  -H 'Content-Type: application/octet-stream' https://localhost:8081/v1/files/x.txt
+
+# reader cannot write -> 403
+curl -s -o /dev/null -w '%{http_code}\n' --cacert certs/ca.pem -H "Authorization: Bearer $READER" \
+  -X PUT --data-binary x -H 'Content-Type: application/octet-stream' https://localhost:8081/v1/files/x.txt
+
+# untrusted certificate: omit --cacert, or point at certs/rogue-ca.pem
+curl -s -o /dev/null -w '%{http_code}\n' https://localhost:8081/healthz
+# Expected: curl exit 60 (certificate verify failed). Verification is never disabled.
+```
+
+## Stop and cleanup
+
+```bash
+docker compose down          # stop; named volumes keep /data
+docker compose down -v       # stop and delete node data
+rm -rf certs
+```
+
+Exit codes of the node binary: `0` clean, `1` runtime/startup failure, `2` bad configuration. Compose `stop_grace_period` is 10 s, longer than `NODE_SHUTDOWN_TIMEOUT` (5 s), so drain can finish.
+
+## Run without Docker (optional local two-node)
+
+Generate certs first. From `source/`:
 
 ```bash
 go run ./cmd/node -id node1 -http 127.0.0.1:8081 -tcp 127.0.0.1:7081 -udp 127.0.0.1:7081 -grpc 127.0.0.1:9081 \
-  -peer node2,tcp=127.0.0.1:7082,udp=127.0.0.1:7082,grpc=127.0.0.1:9082
+  -tls-ca ../certs/ca.pem -tls-cert ../certs/node1.pem -tls-key ../certs/node1-key.pem \
+  -jwt-public-key ../certs/jwt-public.pem
 
 go run ./cmd/node -id node2 -http 127.0.0.1:8082 -tcp 127.0.0.1:7082 -udp 127.0.0.1:7082 -grpc 127.0.0.1:9082 \
-  -peer node1,tcp=127.0.0.1:7081,udp=127.0.0.1:7081,grpc=127.0.0.1:9081
+  -tls-ca ../certs/ca.pem -tls-cert ../certs/node2.pem -tls-key ../certs/node2-key.pem \
+  -jwt-public-key ../certs/jwt-public.pem \
+  -peer node1,grpc=127.0.0.1:9081
 ```
 
-| Node | REST | TCP + UDP | gRPC |
-|---|---|---|---|
-| node1 | 8081 | 7081 | 9081 |
-| node2 | 8082 | 7082 | 9082 |
+The CW1 plaintext regression (`-insecure`, static peers) is `scripts/demo-cw1.sh`. Stop Compose first: both demos use host ports 8081/8082.
 
-Flags also have env vars (`NODE_ID`, `NODE_HTTP_ADDR`, `NODE_TCP_ADDR`, `NODE_UDP_ADDR`, `NODE_GRPC_ADDR`; `NODE_PEERS` split by `;`). `go run ./cmd/node -h` for the full set.
+## Configuration
 
-Exercise it:
+Every flag has an environment variable. `go run ./cmd/node -h` lists them.
 
-```bash
-curl -s localhost:8081/healthz
-curl -s -X POST localhost:8082/v1/files -H 'Content-Type: application/json' \
-  -d '{"name":"hello.txt","size":11,"sha256":"b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"}'
-curl -s -X POST localhost:8081/v1/peers/node2/probe     # TCP + UDP + gRPC to node2
-curl -s localhost:8081/v1/peers/node2/files             # node2's files via gRPC
-go run ./cmd/p2pctl tcp-ping -addr 127.0.0.1:7082
-go run ./cmd/p2pctl info -addr 127.0.0.1:9082
-```
+| Env | Default | Meaning |
+|---|---|---|
+| `NODE_ID` | required | DNS-safe identity; must match the certificate CN/SAN |
+| `NODE_HTTP_ADDR` / `TCP` / `UDP` / `GRPC` | `127.0.0.1:8081` / `7081` / `7081` / `9081` | listen addresses |
+| `NODE_DATA_DIR` | `data/<id>` | file storage |
+| `NODE_PEERS` | — | seeds, `;`-separated: `node2,grpc=node2:9090,tcp=...` |
+| `NODE_TLS_CA`, `NODE_TLS_CERT`, `NODE_TLS_KEY` | required unless insecure | PEM files |
+| `NODE_JWT_PUBLIC_KEY` | required unless insecure | ES256 public key |
+| `NODE_JWT_ISSUER` / `AUDIENCE` | `p2pfs-dev` / `p2pfs` | required claims |
+| `NODE_GOSSIP_INTERVAL` | `1s` | `0` = CW1 static peers |
+| `NODE_PEER_TTL` | `5s` | expiry without a fresh heartbeat (≥ 3× gossip interval) |
+| `NODE_SYNC_INTERVAL` | `2s` | `0` disables sync |
+| `NODE_RATE_LIMIT` | `50` | REST requests per second per client IP |
+| `NODE_SHUTDOWN_TIMEOUT` | `5s` | drain window |
+| `NODE_INSECURE` | false | development only: plaintext, no auth |
 
-Or run everything including the failure cases: `scripts/demo-cw1.sh`.
-
-Stop with Ctrl+C (SIGINT) or `kill -TERM <pid>`. Shutdown drains within 5 s (`-shutdown-timeout`). Exit codes: 0 clean, 1 runtime/startup failure (occupied port etc.), 2 bad config.
-
-CW1 writes nothing to disk. `make clean` removes `bin/`.
+Copy `.env.example` to `.env` for optional Compose overrides. Do not put keys in `.env`.
 
 ## Repository map
 
 ```
-source/
-  cmd/node        node entry point
-  cmd/p2pctl      client for TCP/UDP/gRPC
-  internal/config flags + env, validation
-  internal/node   lifecycle, message dispatch, peer operations
-  internal/state  the single owner of shared state
-  internal/httpapi REST transport
-  internal/ipc    TCP framing, UDP datagrams
-  internal/rpc    gRPC server, client pool, error mapping
-  proto/          .proto contracts
-  gen/            generated gRPC code (committed)
-docs/             API/protocol reference, architecture, evidence
-learning/         one note per week
-scripts/          demo and code generation
+README.md                 this file
+repository.txt            repository URL + final-cw2 hash/tag
+source/                   complete Go module and tests
+Dockerfile                multi-stage, non-root, static binary
+compose.yaml              three isolated nodes, external config
+.env.example              optional Compose overrides (no secrets)
+scripts/                  gen-certs.sh, demo-cw1.sh, demo-cw2.sh, package-cw2.sh
+cw2-report.pdf            technical report (~2,000 words)
+implementation-log.md     Weeks 6-10, integration
+evidence/week06 .. week10 weekly checkpoint notes + captured output
+evidence/final-acceptance discovery, transfer, recovery, CW1 regression
+docs/architecture.png     component diagram
+docs/api-and-protocols.md contracts, limits, sync rule
+docs/threat-model.md      assets, STRIDE, residual risk
+docs/test-results.txt     captured go test / race output
 ```
 
-## Known limitations (CW1)
+## Packaging the submission
 
-Plaintext transports, no auth. Peers configured by hand. File metadata declared, not derived from content. State in memory only. All CW2 work; `learning/week05.md` has the list.
+```bash
+scripts/package-cw2.sh            # packages the final-cw2 tag
+scripts/package-cw2.sh <ref>      # or any other tag or commit, for a dry run
+```
+
+The script exports the tag with `git archive` (so the zip matches the tag exactly and contains no `.git`, `.env`, certificates or build output), writes `repository.txt` with the resolved commit hash, checks the required files, secrets and personal paths, and writes `../100872005_6CC545_CW2.zip` with its SHA-256.
+
+## Known limitations
+
+Last-writer-wins discards the losing edit. Deletes do not propagate (no tombstones). Tokens cannot be revoked before expiry. Certificates are 30-day development certs. Gossip trusts third-party records from authenticated peers. Rate limiting is per node and per IP. UDP is unauthenticated and never changes state. See `docs/threat-model.md`.

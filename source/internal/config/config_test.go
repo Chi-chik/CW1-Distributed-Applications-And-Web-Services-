@@ -8,7 +8,13 @@ import (
 	"time"
 )
 
-func noEnv(string) string { return "" }
+// noEnv runs tests in insecure mode unless a test opts in to security.
+func noEnv(k string) string {
+	if k == "NODE_INSECURE" {
+		return "true"
+	}
+	return ""
+}
 
 func TestParseValid(t *testing.T) {
 	c, err := Parse([]string{"-id", "node1", "-http", "127.0.0.1:9000"}, noEnv, io.Discard)
@@ -21,7 +27,7 @@ func TestParseValid(t *testing.T) {
 }
 
 func TestEnvFallbackAndFlagPrecedence(t *testing.T) {
-	env := map[string]string{"NODE_ID": "envnode", "NODE_HTTP_ADDR": ":7000"}
+	env := map[string]string{"NODE_ID": "envnode", "NODE_HTTP_ADDR": ":7000", "NODE_INSECURE": "true"}
 	get := func(k string) string { return env[k] }
 
 	c, err := Parse(nil, get, io.Discard)
@@ -75,7 +81,7 @@ func TestPeerSpecs(t *testing.T) {
 	if len(c.Peers) != 2 || c.Peers[0].GRPC != "127.0.0.1:9082" || c.Peers[1].UDP != "127.0.0.1:7083" {
 		t.Fatalf("%+v", c.Peers)
 	}
-	env := map[string]string{"NODE_ID": "node1", "NODE_PEERS": "node2,grpc=node2:9090; node3,grpc=node3:9090"}
+	env := map[string]string{"NODE_ID": "node1", "NODE_INSECURE": "true", "NODE_PEERS": "node2,grpc=node2:9090; node3,grpc=node3:9090"}
 	c, err = Parse(nil, func(k string) string { return env[k] }, io.Discard)
 	if err != nil || len(c.Peers) != 2 || c.Peers[1].GRPC != "node3:9090" {
 		t.Fatalf("env peers: %+v %v", c.Peers, err)
@@ -87,5 +93,17 @@ func TestPeerSpecs(t *testing.T) {
 	}
 	if _, err := Parse([]string{"-id", "node1", "-peer", "node1,grpc=h:1"}, noEnv, io.Discard); err == nil {
 		t.Error("accepted self as peer")
+	}
+}
+
+func TestSecureByDefault(t *testing.T) {
+	_, err := Parse([]string{"-id", "node1"}, func(string) string { return "" }, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "-tls-ca is required") || !strings.Contains(err.Error(), "-jwt-public-key is required") {
+		t.Fatalf("secure mode must demand TLS and JWT material, got %v", err)
+	}
+	c, err := Parse([]string{"-id", "node1", "-tls-ca", "ca.pem", "-tls-cert", "n.pem", "-tls-key", "n-key.pem", "-jwt-public-key", "jwt.pem"},
+		func(string) string { return "" }, io.Discard)
+	if err != nil || c.Insecure {
+		t.Fatalf("%+v %v", c, err)
 	}
 }

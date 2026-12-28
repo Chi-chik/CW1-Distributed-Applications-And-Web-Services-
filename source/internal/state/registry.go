@@ -13,6 +13,8 @@ import (
 	"sort"
 	"sync"
 	"time"
+
+	"p2pfs/internal/events"
 )
 
 // Sentinel errors let transports map failures to protocol-specific codes
@@ -23,6 +25,10 @@ var (
 	ErrConflict = errors.New("conflict")
 	// ErrUnavailable means a remote peer could not be reached.
 	ErrUnavailable = errors.New("peer unavailable")
+	// ErrTooLarge means content exceeded a size limit.
+	ErrTooLarge = errors.New("too large")
+	// ErrIntegrity means content did not match its expected size or hash.
+	ErrIntegrity = errors.New("integrity check failed")
 )
 
 // NodeStatus is the operator-controlled mode of this node.
@@ -57,13 +63,31 @@ type Snapshot struct {
 	Files []FileMeta `json:"files"`
 }
 
+// Publisher receives a notification after every state change. It is called
+// *after* the lock is released, so a subscriber reacting to an event can
+// safely call back into the Registry without deadlocking.
+type Publisher interface {
+	Publish(typ events.Type, subject string, attrs map[string]string) events.Event
+}
+
+type nopPublisher struct{}
+
+func (nopPublisher) Publish(events.Type, string, map[string]string) events.Event {
+	return events.Event{}
+}
+
 // Registry is the node's state owner.
 type Registry struct {
+	pub   Publisher
 	mu    sync.RWMutex
 	now   func() time.Time
 	self  SelfInfo
 	peers map[string]Peer
 	files map[string]FileMeta
+	// dead remembers the last version of each expired peer, so stale gossip
+	// from slower nodes can't resurrect it. Only a strictly newer version (a
+	// fresh heartbeat or a restart) readmits it.
+	dead map[string]Peer
 }
 
 // NewRegistry creates state for the node with the given ID.
@@ -72,10 +96,19 @@ func NewRegistry(nodeID string, now func() time.Time) *Registry {
 		now = time.Now
 	}
 	return &Registry{
+		pub:   nopPublisher{},
 		now:   now,
 		self:  SelfInfo{ID: nodeID, Status: StatusActive, UpdatedAt: now().UTC()},
 		peers: make(map[string]Peer),
 		files: make(map[string]FileMeta),
+		dead:  make(map[string]Peer),
+	}
+}
+
+// SetPublisher wires an event sink. Call before the registry is shared.
+func (r *Registry) SetPublisher(p Publisher) {
+	if p != nil {
+		r.pub = p
 	}
 }
 
@@ -97,11 +130,13 @@ func (r *Registry) SetStatus(status NodeStatus, reason string) (SelfInfo, error)
 		return SelfInfo{}, fmt.Errorf("%w: reason longer than %d characters", ErrInvalid, MaxReasonLen)
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.self.Status = status
 	r.self.Reason = reason
 	r.self.UpdatedAt = r.now().UTC()
-	return r.self, nil
+	self := r.self
+	r.mu.Unlock()
+	r.pub.Publish(events.NodeStatus, self.ID, map[string]string{"status": string(status)})
+	return self, nil
 }
 
 // ---- peers ----
@@ -112,6 +147,14 @@ func (r *Registry) AddPeer(p Peer) (Peer, error) {
 	if err := p.Validate(); err != nil {
 		return Peer{}, err
 	}
+	added, err := r.addPeerLocked(p)
+	if err == nil {
+		r.pub.Publish(events.PeerJoined, added.ID, map[string]string{"source": added.Source})
+	}
+	return added, err
+}
+
+func (r *Registry) addPeerLocked(p Peer) (Peer, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if p.ID == r.self.ID {
@@ -130,6 +173,52 @@ func (r *Registry) AddPeer(p Peer) (Peer, error) {
 	}
 	r.peers[p.ID] = p
 	return p, nil
+}
+
+// MergePeer applies one gossip record. A record about this node is ignored
+// (nobody else is an authority on us). A record about an unknown peer adds it
+// with an expiry; a record with a newer (incarnation, heartbeat) refreshes
+// addresses, digest, lastSeen and expiry. Older or equal records change
+// nothing, so stale gossip can't resurrect or roll back a peer.
+func (r *Registry) MergePeer(p Peer, ttl time.Duration) (joined, updated bool, err error) {
+	if err := p.Validate(); err != nil {
+		return false, false, err
+	}
+	r.mu.Lock()
+	if p.ID == r.self.ID {
+		r.mu.Unlock()
+		return false, false, nil
+	}
+	now := r.now().UTC()
+	cur, known := r.peers[p.ID]
+	if d, wasDead := r.dead[p.ID]; !known && wasDead && !p.NewerThan(d) {
+		r.mu.Unlock()
+		return false, false, nil // an echo of a peer we already declared dead
+	}
+	switch {
+	case !known:
+		delete(r.dead, p.ID)
+		if len(r.peers) >= MaxPeers {
+			r.mu.Unlock()
+			return false, false, fmt.Errorf("%w: peer table full (%d)", ErrConflict, MaxPeers)
+		}
+		p.Source, p.AddedAt, p.LastSeen, p.ExpiresAt = "gossip", now, now, now.Add(ttl)
+		r.peers[p.ID] = p
+		joined = true
+	case p.NewerThan(cur):
+		cur.Addrs, cur.Incarnation, cur.Heartbeat, cur.FilesDigest = p.Addrs, p.Incarnation, p.Heartbeat, p.FilesDigest
+		cur.LastSeen = now
+		if !cur.ExpiresAt.IsZero() || cur.Source == "gossip" {
+			cur.ExpiresAt = now.Add(ttl)
+		}
+		r.peers[p.ID] = cur
+		updated = true
+	}
+	r.mu.Unlock()
+	if joined {
+		r.pub.Publish(events.PeerJoined, p.ID, map[string]string{"source": "gossip"})
+	}
+	return joined, updated, nil
 }
 
 // TouchPeer records that we heard from a peer, extending its expiry.
@@ -151,6 +240,14 @@ func (r *Registry) TouchPeer(id string, ttl time.Duration) error {
 // ExpirePeers removes peers whose ExpiresAt has passed and returns their IDs
 // (sorted). Peers with a zero ExpiresAt (static config) never expire.
 func (r *Registry) ExpirePeers() []string {
+	gone := r.expirePeersLocked()
+	for _, id := range gone {
+		r.pub.Publish(events.PeerLeft, id, map[string]string{"reason": "expired"})
+	}
+	return gone
+}
+
+func (r *Registry) expirePeersLocked() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now()
@@ -159,6 +256,9 @@ func (r *Registry) ExpirePeers() []string {
 		if !p.ExpiresAt.IsZero() && now.After(p.ExpiresAt) {
 			delete(r.peers, id)
 			gone = append(gone, id)
+			if p.Incarnation > 0 && len(r.dead) < MaxPeers {
+				r.dead[id] = p
+			}
 		}
 	}
 	sort.Strings(gone)
@@ -168,11 +268,13 @@ func (r *Registry) ExpirePeers() []string {
 // RemovePeer deletes a peer.
 func (r *Registry) RemovePeer(id string) error {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, ok := r.peers[id]; !ok {
+	_, ok := r.peers[id]
+	delete(r.peers, id)
+	r.mu.Unlock()
+	if !ok {
 		return fmt.Errorf("%w: peer %q", ErrNotFound, id)
 	}
-	delete(r.peers, id)
+	r.pub.Publish(events.PeerLeft, id, map[string]string{"reason": "removed"})
 	return nil
 }
 
@@ -206,23 +308,47 @@ func (r *Registry) peersLocked() []Peer {
 
 // ---- files ----
 
-// AddFile registers metadata for a new file owned by this node.
-func (r *Registry) AddFile(f FileMeta) (FileMeta, error) {
+// PutFile inserts or replaces metadata for a file this node holds. Content
+// lives in storage; the registry is the queryable view of it. The caller
+// sets UpdatedAt (the version time); Owner defaults to this node.
+func (r *Registry) PutFile(f FileMeta) (FileMeta, bool, error) {
 	if err := f.Validate(); err != nil {
-		return FileMeta{}, err
+		return FileMeta{}, false, err
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, exists := r.files[f.Name]; exists {
-		return FileMeta{}, fmt.Errorf("%w: file %q already registered", ErrConflict, f.Name)
+	_, existed := r.files[f.Name]
+	if !existed && len(r.files) >= MaxFiles {
+		r.mu.Unlock()
+		return FileMeta{}, false, fmt.Errorf("%w: file table full (%d)", ErrConflict, MaxFiles)
 	}
-	if len(r.files) >= MaxFiles {
-		return FileMeta{}, fmt.Errorf("%w: file table full (%d)", ErrConflict, MaxFiles)
+	if f.Owner == "" {
+		f.Owner = r.self.ID
 	}
-	f.Owner = r.self.ID
-	f.UpdatedAt = r.now().UTC()
+	if f.UpdatedAt.IsZero() {
+		f.UpdatedAt = r.now().UTC()
+	}
 	r.files[f.Name] = f
-	return f, nil
+	r.mu.Unlock()
+
+	typ := events.FileAdded
+	if existed {
+		typ = events.FileUpdated
+	}
+	r.pub.Publish(typ, f.Name, map[string]string{"sha256": f.SHA256, "size": fmt.Sprint(f.Size)})
+	return f, !existed, nil
+}
+
+// RemoveFile deletes a file's metadata.
+func (r *Registry) RemoveFile(name string) error {
+	r.mu.Lock()
+	_, ok := r.files[name]
+	delete(r.files, name)
+	r.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("%w: file %q", ErrNotFound, name)
+	}
+	r.pub.Publish(events.FileDeleted, name, nil)
+	return nil
 }
 
 // File returns metadata for one file.

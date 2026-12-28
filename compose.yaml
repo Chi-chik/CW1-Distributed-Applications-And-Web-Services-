@@ -1,0 +1,90 @@
+# Three isolated nodes on one private bridge network, secured with TLS,
+# mutual TLS and JWT.
+#
+#   scripts/gen-certs.sh                  # once: development CA, node certs, JWT keys -> ./certs
+#   docker compose up -d --build
+#   docker compose ps                     # wait for (healthy)
+#   TOKEN=$(go -C source run ./cmd/p2pctl token -signing-key ../certs/jwt-signing-key.pem -role reader)
+#   curl --cacert certs/ca.pem -H "Authorization: Bearer $TOKEN" https://localhost:8081/v1/node
+#   docker compose down                   # stop, keep data volumes
+#   docker compose down -v                # stop and delete data
+#
+# Identity, ports, storage, peers and key material are all external
+# configuration; the image is identical for every node. Nothing secret is in
+# this file: keys are mounted read-only from ./certs, which is git-ignored.
+name: p2pfs
+
+x-node: &node
+  image: p2pfs-node:dev
+  build:
+    context: .
+    dockerfile: Dockerfile
+  restart: unless-stopped
+  read_only: true                        # root filesystem immutable; only /data is writable
+  cap_drop: [ALL]                        # no Linux capabilities needed (ports > 1024)
+  security_opt: ["no-new-privileges:true"]
+  stop_grace_period: 10s                 # > NODE_SHUTDOWN_TIMEOUT so shutdown can drain
+  networks: [p2p]
+  env_file:
+    - .env                               # copy .env.example; Compose 2.17 needs the file to exist
+
+x-env: &env
+  NODE_TLS_CA: /certs/ca.pem
+  NODE_TLS_CERT: /certs/node.pem
+  NODE_TLS_KEY: /certs/node-key.pem
+  NODE_JWT_PUBLIC_KEY: /certs/jwt-public.pem
+
+services:
+  node1:
+    <<: *node
+    hostname: node1
+    environment:
+      <<: *env
+      NODE_ID: node1
+      NODE_PEERS: "node2,grpc=node2:9090,tcp=node2:7070,udp=node2:7070;node3,grpc=node3:9090,tcp=node3:7070,udp=node3:7070"
+    ports: ["127.0.0.1:8081:8080"]       # loopback only: never exposed beyond this machine
+    volumes:
+      - node1-data:/data
+      - ./certs/ca.pem:/certs/ca.pem:ro
+      - ./certs/jwt-public.pem:/certs/jwt-public.pem:ro
+      - ./certs/node1.pem:/certs/node.pem:ro
+      - ./certs/node1-key.pem:/certs/node-key.pem:ro
+
+  node2:
+    <<: *node
+    hostname: node2
+    environment:
+      <<: *env
+      NODE_ID: node2
+      NODE_PEERS: "node1,grpc=node1:9090,tcp=node1:7070,udp=node1:7070;node3,grpc=node3:9090,tcp=node3:7070,udp=node3:7070"
+    ports: ["127.0.0.1:8082:8080"]
+    volumes:
+      - node2-data:/data
+      - ./certs/ca.pem:/certs/ca.pem:ro
+      - ./certs/jwt-public.pem:/certs/jwt-public.pem:ro
+      - ./certs/node2.pem:/certs/node.pem:ro
+      - ./certs/node2-key.pem:/certs/node-key.pem:ro
+
+  node3:
+    <<: *node
+    hostname: node3
+    environment:
+      <<: *env
+      NODE_ID: node3
+      NODE_PEERS: "node1,grpc=node1:9090,tcp=node1:7070,udp=node1:7070;node2,grpc=node2:9090,tcp=node2:7070,udp=node2:7070"
+    ports: ["127.0.0.1:8083:8080"]
+    volumes:
+      - node3-data:/data
+      - ./certs/ca.pem:/certs/ca.pem:ro
+      - ./certs/jwt-public.pem:/certs/jwt-public.pem:ro
+      - ./certs/node3.pem:/certs/node.pem:ro
+      - ./certs/node3-key.pem:/certs/node-key.pem:ro
+
+volumes:
+  node1-data:
+  node2-data:
+  node3-data:
+
+networks:
+  p2p:
+    driver: bridge

@@ -28,6 +28,8 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	PeerService_GetNodeInfo_FullMethodName = "/p2pfs.peer.v1.PeerService/GetNodeInfo"
 	PeerService_ListFiles_FullMethodName   = "/p2pfs.peer.v1.PeerService/ListFiles"
+	PeerService_Gossip_FullMethodName      = "/p2pfs.peer.v1.PeerService/Gossip"
+	PeerService_FetchFile_FullMethodName   = "/p2pfs.peer.v1.PeerService/FetchFile"
 )
 
 // PeerServiceClient is the client API for PeerService service.
@@ -39,6 +41,16 @@ type PeerServiceClient interface {
 	// ListFiles returns file metadata held by the called node, sorted by name,
 	// in pages. Errors: INVALID_ARGUMENT for a bad prefix, page size or token.
 	ListFiles(ctx context.Context, in *ListFilesRequest, opts ...grpc.CallOption) (*ListFilesResponse, error)
+	// Gossip exchanges membership views (push-pull). The caller sends its own
+	// entry plus the peers it believes are alive; the callee merges them and
+	// replies with its own view. Under mutual TLS, self.node_id must equal the
+	// caller's certificate identity (PERMISSION_DENIED otherwise).
+	Gossip(ctx context.Context, in *GossipRequest, opts ...grpc.CallOption) (*GossipResponse, error)
+	// FetchFile streams one file. The first message carries only metadata;
+	// later messages carry data (at most 32 KiB each). If expected_sha256_hex
+	// is set and the file has changed since, FAILED_PRECONDITION is returned.
+	// The receiver must verify size and SHA-256 before committing anything.
+	FetchFile(ctx context.Context, in *FetchFileRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[FileChunk], error)
 }
 
 type peerServiceClient struct {
@@ -69,6 +81,35 @@ func (c *peerServiceClient) ListFiles(ctx context.Context, in *ListFilesRequest,
 	return out, nil
 }
 
+func (c *peerServiceClient) Gossip(ctx context.Context, in *GossipRequest, opts ...grpc.CallOption) (*GossipResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GossipResponse)
+	err := c.cc.Invoke(ctx, PeerService_Gossip_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *peerServiceClient) FetchFile(ctx context.Context, in *FetchFileRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[FileChunk], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &PeerService_ServiceDesc.Streams[0], PeerService_FetchFile_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[FetchFileRequest, FileChunk]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type PeerService_FetchFileClient = grpc.ServerStreamingClient[FileChunk]
+
 // PeerServiceServer is the server API for PeerService service.
 // All implementations must embed UnimplementedPeerServiceServer
 // for forward compatibility.
@@ -78,6 +119,16 @@ type PeerServiceServer interface {
 	// ListFiles returns file metadata held by the called node, sorted by name,
 	// in pages. Errors: INVALID_ARGUMENT for a bad prefix, page size or token.
 	ListFiles(context.Context, *ListFilesRequest) (*ListFilesResponse, error)
+	// Gossip exchanges membership views (push-pull). The caller sends its own
+	// entry plus the peers it believes are alive; the callee merges them and
+	// replies with its own view. Under mutual TLS, self.node_id must equal the
+	// caller's certificate identity (PERMISSION_DENIED otherwise).
+	Gossip(context.Context, *GossipRequest) (*GossipResponse, error)
+	// FetchFile streams one file. The first message carries only metadata;
+	// later messages carry data (at most 32 KiB each). If expected_sha256_hex
+	// is set and the file has changed since, FAILED_PRECONDITION is returned.
+	// The receiver must verify size and SHA-256 before committing anything.
+	FetchFile(*FetchFileRequest, grpc.ServerStreamingServer[FileChunk]) error
 	mustEmbedUnimplementedPeerServiceServer()
 }
 
@@ -93,6 +144,12 @@ func (UnimplementedPeerServiceServer) GetNodeInfo(context.Context, *GetNodeInfoR
 }
 func (UnimplementedPeerServiceServer) ListFiles(context.Context, *ListFilesRequest) (*ListFilesResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ListFiles not implemented")
+}
+func (UnimplementedPeerServiceServer) Gossip(context.Context, *GossipRequest) (*GossipResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method Gossip not implemented")
+}
+func (UnimplementedPeerServiceServer) FetchFile(*FetchFileRequest, grpc.ServerStreamingServer[FileChunk]) error {
+	return status.Errorf(codes.Unimplemented, "method FetchFile not implemented")
 }
 func (UnimplementedPeerServiceServer) mustEmbedUnimplementedPeerServiceServer() {}
 func (UnimplementedPeerServiceServer) testEmbeddedByValue()                     {}
@@ -151,6 +208,35 @@ func _PeerService_ListFiles_Handler(srv interface{}, ctx context.Context, dec fu
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PeerService_Gossip_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GossipRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PeerServiceServer).Gossip(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PeerService_Gossip_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PeerServiceServer).Gossip(ctx, req.(*GossipRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PeerService_FetchFile_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(FetchFileRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(PeerServiceServer).FetchFile(m, &grpc.GenericServerStream[FetchFileRequest, FileChunk]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type PeerService_FetchFileServer = grpc.ServerStreamingServer[FileChunk]
+
 // PeerService_ServiceDesc is the grpc.ServiceDesc for PeerService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -166,7 +252,17 @@ var PeerService_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "ListFiles",
 			Handler:    _PeerService_ListFiles_Handler,
 		},
+		{
+			MethodName: "Gossip",
+			Handler:    _PeerService_Gossip_Handler,
+		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "FetchFile",
+			Handler:       _PeerService_FetchFile_Handler,
+			ServerStreams: true,
+		},
+	},
 	Metadata: "peer/v1/peer.proto",
 }

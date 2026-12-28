@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,55 +22,63 @@ const DefaultCallTimeout = 3 * time.Second
 // expensive to create (HTTP/2 connection, possibly a TLS handshake) and safe
 // for concurrent use, so it should be shared, not created per call.
 type Pool struct {
-	creds credentials.TransportCredentials
+	credsFor func(serverName string) credentials.TransportCredentials
 
 	mu     sync.Mutex
 	conns  map[string]*grpc.ClientConn
 	closed bool
 }
 
-// NewPool creates a pool. nil creds means plaintext (CW1 only: Week 9
-// replaces this with mutual TLS).
-func NewPool(creds credentials.TransportCredentials) *Pool {
-	if creds == nil {
-		creds = insecure.NewCredentials()
+// NewPool creates a pool. credsFor returns transport credentials that verify
+// the given server name (the peer's node ID); nil means plaintext, which is
+// only used in insecure development mode.
+func NewPool(credsFor func(serverName string) credentials.TransportCredentials) *Pool {
+	if credsFor == nil {
+		credsFor = func(string) credentials.TransportCredentials { return insecure.NewCredentials() }
 	}
-	return &Pool{creds: creds, conns: make(map[string]*grpc.ClientConn)}
+	return &Pool{credsFor: credsFor, conns: make(map[string]*grpc.ClientConn)}
 }
 
 // ErrPoolClosed is returned after Close.
 var ErrPoolClosed = errors.New("rpc pool closed")
 
-// Client returns a PeerService client for addr, creating the connection
-// lazily. grpc.NewClient doesn't dial; the first RPC does.
-func (p *Pool) Client(addr string) (peerv1.PeerServiceClient, error) {
+// Client returns a PeerService client for addr whose certificate must name
+// serverName. Connections are created lazily (grpc.NewClient doesn't dial;
+// the first RPC does) and cached per (addr, serverName).
+func (p *Pool) Client(addr, serverName string) (peerv1.PeerServiceClient, error) {
+	key := addr + "|" + serverName
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
 		return nil, ErrPoolClosed
 	}
-	if cc, ok := p.conns[addr]; ok {
+	if cc, ok := p.conns[key]; ok {
 		return peerv1.NewPeerServiceClient(cc), nil
 	}
 	cc, err := grpc.NewClient(addr,
-		grpc.WithTransportCredentials(p.creds),
+		grpc.WithTransportCredentials(p.credsFor(serverName)),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(MaxMsgBytes), grpc.MaxCallSendMsgSize(MaxMsgBytes)),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("grpc client %s: %w", addr, err)
 	}
-	p.conns[addr] = cc
+	p.conns[key] = cc
 	return peerv1.NewPeerServiceClient(cc), nil
 }
 
-// Forget drops (and closes) the cached connection for addr, e.g. after a
-// peer has been removed.
+// Forget drops (and closes) cached connections to addr, e.g. after a peer
+// has expired.
 func (p *Pool) Forget(addr string) {
 	p.mu.Lock()
-	cc := p.conns[addr]
-	delete(p.conns, addr)
+	var stale []*grpc.ClientConn
+	for k, cc := range p.conns {
+		if a, _, _ := strings.Cut(k, "|"); a == addr {
+			stale = append(stale, cc)
+			delete(p.conns, k)
+		}
+	}
 	p.mu.Unlock()
-	if cc != nil {
+	for _, cc := range stale {
 		_ = cc.Close()
 	}
 }

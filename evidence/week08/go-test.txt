@@ -1,0 +1,26 @@
+# Week 8 test evidence (tag week08)
+# Produced 28 December 2026 from a clean copy of the week08 source, go1.27.5 linux/amd64. Output unedited.
+
+$ go vet ./...
+(no findings)
+
+$ go test -count=1 ./...
+?   	p2pfs/cmd/node	[no test files]
+?   	p2pfs/cmd/p2pctl	[no test files]
+?   	p2pfs/gen/peerv1	[no test files]
+ok  	p2pfs/internal/config	0.005s
+ok  	p2pfs/internal/events	0.002s
+ok  	p2pfs/internal/httpapi	0.006s
+ok  	p2pfs/internal/ipc	1.184s
+ok  	p2pfs/internal/node	0.674s
+ok  	p2pfs/internal/rpc	0.016s
+ok  	p2pfs/internal/state	0.012s
+ok  	p2pfs/internal/storage	0.727s
+
+$ go test -count=1 -v -run Config ./internal/config
+--- PASS: TestParseValid (0.00s)
+--- PASS: TestEnvFallbackAndFlagPrecedence (0.00s)
+--- PASS: TestParseRejectsBadInput (0.00s)
+--- PASS: TestHelpIsDistinguishable (0.00s)
+--- PASS: TestPeerSpecs (0.00s)
+ok  	p2pfs/internal/config	0.003s

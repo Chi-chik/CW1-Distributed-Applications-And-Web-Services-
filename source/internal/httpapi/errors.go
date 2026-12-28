@@ -57,6 +57,10 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 		ae = newAPIError(http.StatusNotFound, "not_found", "%s", err.Error())
 	case errors.Is(err, state.ErrConflict):
 		ae = newAPIError(http.StatusConflict, "conflict", "%s", err.Error())
+	case errors.Is(err, state.ErrTooLarge):
+		ae = newAPIError(http.StatusRequestEntityTooLarge, "too_large", "%s", err.Error())
+	case errors.Is(err, state.ErrIntegrity):
+		ae = newAPIError(http.StatusUnprocessableEntity, "integrity_mismatch", "%s", err.Error())
 	case errors.Is(err, state.ErrUnavailable):
 		ae = newAPIError(http.StatusBadGateway, "peer_unavailable", "%s", err.Error())
 	case errors.Is(err, context.DeadlineExceeded):

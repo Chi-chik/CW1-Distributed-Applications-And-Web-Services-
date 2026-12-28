@@ -1,0 +1,53 @@
+# Week 6 test evidence (tag week06)
+# Produced 26 December 2026 from a clean copy of the week06 source, go1.27.5 linux/amd64.
+# Commands and output below are unedited.
+
+$ go vet ./...
+(no findings)
+
+$ go test -count=1 ./...
+?   	p2pfs/cmd/node	[no test files]
+?   	p2pfs/cmd/p2pctl	[no test files]
+?   	p2pfs/gen/peerv1	[no test files]
+ok  	p2pfs/internal/config	0.007s
+ok  	p2pfs/internal/events	0.005s
+ok  	p2pfs/internal/httpapi	0.006s
+ok  	p2pfs/internal/ipc	1.179s
+ok  	p2pfs/internal/node	0.069s
+ok  	p2pfs/internal/rpc	0.009s
+ok  	p2pfs/internal/state	0.012s
+
+$ go test -count=1 -v ./internal/events
+=== RUN   TestTwoSubscribersBothReceiveFileAdded
+--- PASS: TestTwoSubscribersBothReceiveFileAdded (0.00s)
+=== RUN   TestSlowSubscriberNeverBlocksPublisher
+--- PASS: TestSlowSubscriberNeverBlocksPublisher (0.00s)
+=== RUN   TestSequenceGapRevealsDrops
+--- PASS: TestSequenceGapRevealsDrops (0.00s)
+=== RUN   TestFilter
+--- PASS: TestFilter (0.00s)
+=== RUN   TestCancelledSubscriberStopsAndPublisherContinues
+--- PASS: TestCancelledSubscriberStopsAndPublisherContinues (0.00s)
+=== RUN   TestAttrsAreCopied
+--- PASS: TestAttrsAreCopied (0.00s)
+=== RUN   TestConcurrentPublishSubscribeAndClose
+--- PASS: TestConcurrentPublishSubscribeAndClose (0.00s)
+PASS
+ok  	p2pfs/internal/events	0.002s
+
+$ go test -count=1 -v -run TestEventStreamToTwoClients ./internal/node
+=== RUN   TestEventStreamToTwoClients
+--- PASS: TestEventStreamToTwoClients (0.05s)
+PASS
+ok  	p2pfs/internal/node	0.059s
+
+$ go test -race -count=1 ./internal/events ./internal/state ./internal/httpapi
+ok  	p2pfs/internal/events	1.013s
+ok  	p2pfs/internal/state	1.057s
+ok  	p2pfs/internal/httpapi	1.019s
+
+# Known issue: under -race, internal/node shutdown tests fail intermittently.
+# 20 runs each with -race on this copy:
+#   TestEventStreamToTwoClients:  6 FAIL:  14 PASS: 
+#   TestIntegratedTwoNodeFlowOverREST:  8 FAIL:  12 PASS: 
+# Failure text: 'Run returned stop http: context deadline exceeded'. See implementation-log.md.

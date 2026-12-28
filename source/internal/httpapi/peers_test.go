@@ -56,18 +56,3 @@ func TestPeerRejectionsOverREST(t *testing.T) {
 		})
 	}
 }
-
-func TestFileMetadataOverREST(t *testing.T) {
-	h, _ := newTestAPI(t)
-	body := `{"name":"report.txt","size":11,"sha256":"b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"}`
-	if rec := do(h, "POST", "/v1/files", "application/json", body); rec.Code != http.StatusCreated {
-		t.Fatalf("create: %d %s", rec.Code, rec.Body)
-	}
-	rec := do(h, "POST", "/v1/files", "application/json", `{"name":"../x","size":1,"sha256":"b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"}`)
-	if rec.Code != http.StatusUnprocessableEntity {
-		t.Fatalf("traversal name: %d", rec.Code)
-	}
-	if rec := do(h, "GET", "/v1/files/report.txt", "", ""); rec.Code != http.StatusOK {
-		t.Fatalf("get: %d", rec.Code)
-	}
-}

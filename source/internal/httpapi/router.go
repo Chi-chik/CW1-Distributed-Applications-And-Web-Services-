@@ -3,8 +3,11 @@ package httpapi
 import (
 	"log/slog"
 	"net/http"
+	"sync/atomic"
 	"time"
 
+	"p2pfs/internal/events"
+	"p2pfs/internal/security"
 	"p2pfs/internal/state"
 )
 
@@ -14,16 +17,31 @@ const DefaultMaxBodyBytes = 64 << 10 // 64 KiB: metadata only, never file conten
 // Deps are the collaborators the REST layer needs. The router depends on
 // the state owner; it holds no state of its own.
 type Deps struct {
-	NodeID       string
-	Started      time.Time
-	Now          func() time.Time
-	Registry     *state.Registry
-	Peers        PeerOps // optional: enables /v1/peers/{id}/probe and /files
+	NodeID      string
+	Started     time.Time
+	Now         func() time.Time
+	Registry    *state.Registry
+	Peers       PeerOps     // optional: enables /v1/peers/{id}/probe and /files
+	Events      *events.Bus // optional: enables GET /v1/events (SSE)
+	Files       FileService // optional: enables upload/download/delete
+	Diagnostics func() any  // optional: enables GET /v1/diagnostics
+	// Stopping is closed when the server begins shutting down. Long-lived
+	// handlers (SSE) must watch it: http.Server.Shutdown waits for handlers
+	// to return but never cancels their request contexts.
+	Stopping     <-chan struct{}
 	Log          *slog.Logger
 	MaxBodyBytes int64
+	// Auth, if set, requires a valid bearer token on every route except
+	// /healthz. nil means insecure development mode.
+	Auth *security.Verifier
+	// RateLimitRPS > 0 enables per-client-IP rate limiting.
+	RateLimitRPS int
 }
 
-type api struct{ Deps }
+type api struct {
+	Deps
+	streams atomic.Int32 // open SSE streams on this router
+}
 
 // NewRouter builds the full REST surface.
 func NewRouter(d Deps) http.Handler {
@@ -33,29 +51,46 @@ func NewRouter(d Deps) http.Handler {
 	if d.MaxBodyBytes <= 0 {
 		d.MaxBodyBytes = DefaultMaxBodyBytes
 	}
-	a := &api{d}
+	a := &api{Deps: d}
 
 	mux := http.NewServeMux()
+	R, W := security.RoleReader, security.RoleWriter
+
+	// Health stays unauthenticated: orchestrators must be able to probe it.
 	mux.Handle("GET /healthz", HealthHandler(d.NodeID, d.Started, d.Now))
-	mux.HandleFunc("GET /v1/node", a.getNode)
-	mux.HandleFunc("POST /v1/node/status", a.setStatus)
-	mux.HandleFunc("GET /v1/state", a.getState)
 
-	mux.HandleFunc("GET /v1/peers", a.listPeers)
-	mux.HandleFunc("POST /v1/peers", a.addPeer)
-	mux.HandleFunc("GET /v1/peers/{id}", a.getPeer)
-	mux.HandleFunc("DELETE /v1/peers/{id}", a.deletePeer)
-
-	if d.Peers != nil {
-		mux.HandleFunc("POST /v1/peers/{id}/probe", a.probePeer)
-		mux.HandleFunc("GET /v1/peers/{id}/files", a.remoteFiles)
+	mux.HandleFunc("GET /v1/node", a.need(R, a.getNode))
+	mux.HandleFunc("POST /v1/node/status", a.need(W, a.setStatus))
+	mux.HandleFunc("GET /v1/state", a.need(R, a.getState))
+	if d.Events != nil {
+		mux.HandleFunc("GET /v1/events", a.need(R, a.streamEvents))
+	}
+	if d.Diagnostics != nil {
+		mux.HandleFunc("GET /v1/diagnostics", a.need(R, a.diagnostics))
 	}
 
-	mux.HandleFunc("GET /v1/files", a.listFiles)
-	mux.HandleFunc("POST /v1/files", a.addFile)
-	mux.HandleFunc("GET /v1/files/{name}", a.getFile)
+	mux.HandleFunc("GET /v1/peers", a.need(R, a.listPeers))
+	mux.HandleFunc("POST /v1/peers", a.need(W, a.addPeer))
+	mux.HandleFunc("GET /v1/peers/{id}", a.need(R, a.getPeer))
+	mux.HandleFunc("DELETE /v1/peers/{id}", a.need(W, a.deletePeer))
+	if d.Peers != nil {
+		mux.HandleFunc("POST /v1/peers/{id}/probe", a.need(W, a.probePeer))
+		mux.HandleFunc("GET /v1/peers/{id}/files", a.need(R, a.remoteFiles))
+	}
 
-	return withCommon(jsonMuxErrors(mux), d.Log)
+	mux.HandleFunc("GET /v1/files", a.need(R, a.listFiles))
+	mux.HandleFunc("GET /v1/files/{name}", a.need(R, a.getFile))
+	if d.Files != nil {
+		mux.HandleFunc("PUT /v1/files/{name}", a.need(W, a.putFile))
+		mux.HandleFunc("GET /v1/files/{name}/content", a.need(R, a.getFileContent))
+		mux.HandleFunc("DELETE /v1/files/{name}", a.need(W, a.deleteFile))
+	}
+
+	var h http.Handler = jsonMuxErrors(mux)
+	if d.RateLimitRPS > 0 {
+		h = newRateLimiter(d.RateLimitRPS).middleware(h)
+	}
+	return withCommon(h, d.Log)
 }
 
 // jsonMuxErrors rewrites the mux's built-in plain-text 404 and 405 replies
@@ -118,3 +153,6 @@ func (a *api) setStatus(w http.ResponseWriter, r *http.Request) {
 	loggerFrom(r).Info("node status changed", "status", self.Status)
 	writeJSON(w, http.StatusOK, self)
 }
+
+// Unwrap exposes the underlying writer to http.ResponseController.
+func (m *muxErrorWriter) Unwrap() http.ResponseWriter { return m.ResponseWriter }

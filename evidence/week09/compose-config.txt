@@ -1,0 +1,198 @@
+# Week 9 Compose validation (tag week09)
+# Produced 28 December 2026 with Docker Compose version v5.8.1, using a copy of .env.example as .env (placeholders only).
+
+$ docker compose config
+name: p2pfs
+services:
+  node1:
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    environment:
+      NODE_ID: node1
+      NODE_JWT_PUBLIC_KEY: /certs/jwt-public.pem
+      NODE_PEERS: node2,grpc=node2:9090,tcp=node2:7070,udp=node2:7070;node3,grpc=node3:9090,tcp=node3:7070,udp=node3:7070
+      NODE_TLS_CA: /certs/ca.pem
+      NODE_TLS_CERT: /certs/node.pem
+      NODE_TLS_KEY: /certs/node-key.pem
+    hostname: node1
+    image: p2pfs-node:dev
+    networks:
+      p2p: null
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 10s
+    volumes:
+      - type: volume
+        source: node1-data
+        target: /data
+        volume: {}
+      - type: bind
+        source: ./certs/ca.pem
+        target: /certs/ca.pem
+        read_only: true
+        bind: {}
+      - type: bind
+        source: ./certs/jwt-public.pem
+        target: /certs/jwt-public.pem
+        read_only: true
+        bind: {}
+      - type: bind
+        source: ./certs/node1.pem
+        target: /certs/node.pem
+        read_only: true
+        bind: {}
+      - type: bind
+        source: ./certs/node1-key.pem
+        target: /certs/node-key.pem
+        read_only: true
+        bind: {}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 8080
+        published: "8081"
+        protocol: tcp
+  node2:
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    environment:
+      NODE_ID: node2
+      NODE_JWT_PUBLIC_KEY: /certs/jwt-public.pem
+      NODE_PEERS: node1,grpc=node1:9090,tcp=node1:7070,udp=node1:7070;node3,grpc=node3:9090,tcp=node3:7070,udp=node3:7070
+      NODE_TLS_CA: /certs/ca.pem
+      NODE_TLS_CERT: /certs/node.pem
+      NODE_TLS_KEY: /certs/node-key.pem
+    hostname: node2
+    image: p2pfs-node:dev
+    networks:
+      p2p: null
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 10s
+    volumes:
+      - type: volume
+        source: node2-data
+        target: /data
+        volume: {}
+      - type: bind
+        source: ./certs/ca.pem
+        target: /certs/ca.pem
+        read_only: true
+        bind: {}
+      - type: bind
+        source: ./certs/jwt-public.pem
+        target: /certs/jwt-public.pem
+        read_only: true
+        bind: {}
+      - type: bind
+        source: ./certs/node2.pem
+        target: /certs/node.pem
+        read_only: true
+        bind: {}
+      - type: bind
+        source: ./certs/node2-key.pem
+        target: /certs/node-key.pem
+        read_only: true
+        bind: {}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 8080
+        published: "8082"
+        protocol: tcp
+  node3:
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    environment:
+      NODE_ID: node3
+      NODE_JWT_PUBLIC_KEY: /certs/jwt-public.pem
+      NODE_PEERS: node1,grpc=node1:9090,tcp=node1:7070,udp=node1:7070;node2,grpc=node2:9090,tcp=node2:7070,udp=node2:7070
+      NODE_TLS_CA: /certs/ca.pem
+      NODE_TLS_CERT: /certs/node.pem
+      NODE_TLS_KEY: /certs/node-key.pem
+    hostname: node3
+    image: p2pfs-node:dev
+    networks:
+      p2p: null
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 10s
+    volumes:
+      - type: volume
+        source: node3-data
+        target: /data
+        volume: {}
+      - type: bind
+        source: ./certs/ca.pem
+        target: /certs/ca.pem
+        read_only: true
+        bind: {}
+      - type: bind
+        source: ./certs/jwt-public.pem
+        target: /certs/jwt-public.pem
+        read_only: true
+        bind: {}
+      - type: bind
+        source: ./certs/node3.pem
+        target: /certs/node.pem
+        read_only: true
+        bind: {}
+      - type: bind
+        source: ./certs/node3-key.pem
+        target: /certs/node-key.pem
+        read_only: true
+        bind: {}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - mode: ingress
+        host_ip: 127.0.0.1
+        target: 8080
+        published: "8083"
+        protocol: tcp
+networks:
+  p2p:
+    name: p2pfs_p2p
+    driver: bridge
+volumes:
+  node1-data:
+    name: p2pfs_node1-data
+  node2-data:
+    name: p2pfs_node2-data
+  node3-data:
+    name: p2pfs_node3-data
+x-env:
+  NODE_JWT_PUBLIC_KEY: /certs/jwt-public.pem
+  NODE_TLS_CA: /certs/ca.pem
+  NODE_TLS_CERT: /certs/node.pem
+  NODE_TLS_KEY: /certs/node-key.pem
+x-node:
+  build:
+    context: .
+    dockerfile: Dockerfile
+  cap_drop:
+    - ALL
+  env_file:
+    - path: .env
+      required: false
+  image: p2pfs-node:dev
+  networks:
+    - p2p
+  read_only: true
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  stop_grace_period: 10s

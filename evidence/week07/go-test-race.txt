@@ -1,0 +1,63 @@
+# Week 7 test evidence (tag week07)
+# Produced 27 December 2026 from a clean copy of the week07 source, go1.27.5 linux/amd64.
+# Commands and output below are unedited.
+
+$ go vet ./...
+(no findings)
+
+$ go test -count=1 ./...
+?   	p2pfs/cmd/node	[no test files]
+?   	p2pfs/cmd/p2pctl	[no test files]
+?   	p2pfs/gen/peerv1	[no test files]
+ok  	p2pfs/internal/config	0.006s
+ok  	p2pfs/internal/events	0.006s
+ok  	p2pfs/internal/httpapi	0.005s
+ok  	p2pfs/internal/ipc	1.179s
+--- FAIL: TestEventStreamToTwoClients (2.05s)
+    node_test.go:42: Run returned stop http: context deadline exceeded
+FAIL
+FAIL	p2pfs/internal/node	2.642s
+ok  	p2pfs/internal/rpc	0.010s
+ok  	p2pfs/internal/state	0.014s
+ok  	p2pfs/internal/storage	0.721s
+FAIL
+
+$ go test -race -count=1 -v ./internal/storage
+=== RUN   TestPutAndOpenRoundTrip
+--- PASS: TestPutAndOpenRoundTrip (0.00s)
+=== RUN   TestUnsafeNamesRejected
+--- PASS: TestUnsafeNamesRejected (0.00s)
+=== RUN   TestOversizeAbortsAndLeavesNothing
+--- PASS: TestOversizeAbortsAndLeavesNothing (0.00s)
+=== RUN   TestIntegrityMismatchKeepsOldVersion
+--- PASS: TestIntegrityMismatchKeepsOldVersion (0.00s)
+=== RUN   TestCancelledPutCleansUp
+--- PASS: TestCancelledPutCleansUp (0.00s)
+=== RUN   TestReopenRebuildsMetadataAndRemovesTemps
+--- PASS: TestReopenRebuildsMetadataAndRemovesTemps (0.00s)
+=== RUN   TestConcurrentReadersNeverSeePartialWrites
+    store_test.go:220: 65 verified concurrent reads
+--- PASS: TestConcurrentReadersNeverSeePartialWrites (0.74s)
+=== RUN   TestConcurrentDistinctWrites
+--- PASS: TestConcurrentDistinctWrites (0.01s)
+PASS
+ok  	p2pfs/internal/storage	1.769s
+
+$ go test -race -count=1 -v -run "File|Upload|Download" ./internal/node
+=== RUN   TestUploadDownloadAndFailures
+--- PASS: TestUploadDownloadAndFailures (0.57s)
+=== RUN   TestConcurrentUploadsKeepRegistryAndDiskConsistent
+--- PASS: TestConcurrentUploadsKeepRegistryAndDiskConsistent (0.03s)
+PASS
+ok  	p2pfs/internal/node	1.612s
+
+$ go test -race -count=1 ./internal/state ./internal/events ./internal/httpapi
+ok  	p2pfs/internal/state	1.068s
+ok  	p2pfs/internal/events	1.012s
+ok  	p2pfs/internal/httpapi	1.024s
+
+# Known issue carried from Week 6: under -race, internal/node shutdown tests fail intermittently.
+# 20 runs each with -race on this copy:
+#   TestEventStreamToTwoClients:  6 FAIL:  14 PASS: 
+#   TestIntegratedTwoNodeFlowOverREST:  8 FAIL:  12 PASS: 
+# Neither failure is a data race report; both are 'Run returned stop http: context deadline exceeded'.

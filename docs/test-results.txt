@@ -1,7 +1,60 @@
-6CC545 CW1 — test results
-Student: 100872005
-Produced: 2026-11-13 18:06 UTC, go1.27.4, darwin/arm64
+6CC545 CW2 test results (100872005)
+Produced 28 December 2026 from a clean copy of source/ at commit b008f9e (shutdown fix), go1.27.5 linux/amd64.
+Run by Claude (Anthropic) in a cloud workspace. The Go module proxy was unreachable there, so the
+dependencies were built from their upstream GitHub sources at exactly the versions in go.mod/go.sum
+(local replace directives in the throwaway copy only; the repository's go.mod is unchanged). Output unedited.
 
+$ go vet ./...
+(no findings)
+
+$ go test -count=1 ./...
+?   	p2pfs/cmd/node	[no test files]
+?   	p2pfs/cmd/p2pctl	[no test files]
+?   	p2pfs/gen/peerv1	[no test files]
+ok  	p2pfs/internal/config	0.004s
+ok  	p2pfs/internal/events	0.002s
+ok  	p2pfs/internal/gossip	0.006s
+ok  	p2pfs/internal/httpapi	0.010s
+ok  	p2pfs/internal/ipc	1.182s
+ok  	p2pfs/internal/node	6.631s
+ok  	p2pfs/internal/rpc	0.011s
+ok  	p2pfs/internal/security	0.025s
+?   	p2pfs/internal/security/testpki	[no test files]
+ok  	p2pfs/internal/state	0.015s
+ok  	p2pfs/internal/storage	0.725s
+ok  	p2pfs/internal/syncer	0.007s
+
+$ go test -race -count=1 ./...
+?   	p2pfs/cmd/node	[no test files]
+?   	p2pfs/cmd/p2pctl	[no test files]
+?   	p2pfs/gen/peerv1	[no test files]
+ok  	p2pfs/internal/config	1.036s
+ok  	p2pfs/internal/events	1.019s
+ok  	p2pfs/internal/gossip	1.021s
+ok  	p2pfs/internal/httpapi	1.034s
+ok  	p2pfs/internal/ipc	2.198s
+ok  	p2pfs/internal/node	7.911s
+ok  	p2pfs/internal/rpc	1.040s
+ok  	p2pfs/internal/security	1.122s
+?   	p2pfs/internal/security/testpki	[no test files]
+ok  	p2pfs/internal/state	1.085s
+ok  	p2pfs/internal/storage	1.779s
+ok  	p2pfs/internal/syncer	1.019s
+
+$ go test -count=1 -v ./... | grep -c "^--- PASS"
+91
+$ go test -count=1 -v ./... | grep -c "^--- FAIL"
+0
+
+# Previously intermittent shutdown tests, before and after the fix (20 -race runs each):
+$ go test -race -count=20 -run "TestIntegratedTwoNodeFlowOverREST|TestEventStreamToTwoClients" ./internal/node/
+#   before (5fe55a8): 11 FAIL of 40 ('Run returned stop http: http forced close: context deadline exceeded')
+#   after:  ok  	p2pfs/internal/node	22.435s
+$ go test -race -count=10 ./internal/node/
+ok  	p2pfs/internal/node	78.814s
+
+
+=== CW1 record (final-cw1, 13 Nov 2026), kept from main ===
 === make check (go vet + go test ./... -count=1) ===
 go vet ./...
 go: downloading golang.org/x/text v0.17.0

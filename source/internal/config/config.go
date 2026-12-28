@@ -25,7 +25,26 @@ type Config struct {
 	UDPAddr         string
 	GRPCAddr        string
 	Peers           []PeerSpec
+	DataDir         string
 	ShutdownTimeout time.Duration
+
+	// Security. Insecure=false (the default) requires every file below.
+	Insecure     bool
+	TLSCA        string // PEM CA bundle that signs every node certificate
+	TLSCert      string // this node's certificate (CN and DNS SAN = node ID)
+	TLSKey       string // this node's private key
+	JWTPublicKey string // ES256 public key used to verify bearer tokens
+	JWTIssuer    string
+	JWTAudience  string
+	RateLimitRPS int // per-client REST requests per second (0 = off)
+
+	// Peer-to-peer. GossipInterval 0 = CW1 mode: -peer entries are permanent
+	// static peers. Otherwise they are only bootstrap seeds and membership is
+	// maintained by gossip.
+	GossipInterval time.Duration
+	PeerTTL        time.Duration // a peer with no fresh heartbeat for this long expires
+	SyncInterval   time.Duration // 0 disables file synchronisation
+	AdvertiseHost  string        // host other nodes use to reach us (default: node ID, or 127.0.0.1 for loopback listeners)
 }
 
 // PeerSpec is a statically configured peer (manual bootstrap).
@@ -111,12 +130,32 @@ func Parse(args []string, getenv func(string) string, out io.Writer) (Config, er
 		return def
 	}
 
+	envInt := func(key string, def int) int {
+		if v, err := strconv.Atoi(getenv(key)); err == nil {
+			return v
+		}
+		return def
+	}
+
 	var c Config
 	fs.StringVar(&c.NodeID, "id", env("NODE_ID", ""), "unique node ID, e.g. node1 (env NODE_ID)")
 	fs.StringVar(&c.HTTPAddr, "http", env("NODE_HTTP_ADDR", "127.0.0.1:8081"), "REST listen address host:port (env NODE_HTTP_ADDR)")
 	fs.StringVar(&c.TCPAddr, "tcp", env("NODE_TCP_ADDR", "127.0.0.1:7081"), "TCP message listen address (env NODE_TCP_ADDR)")
 	fs.StringVar(&c.UDPAddr, "udp", env("NODE_UDP_ADDR", "127.0.0.1:7081"), "UDP message listen address (env NODE_UDP_ADDR)")
 	fs.StringVar(&c.GRPCAddr, "grpc", env("NODE_GRPC_ADDR", "127.0.0.1:9081"), "gRPC listen address (env NODE_GRPC_ADDR)")
+	fs.StringVar(&c.DataDir, "data", env("NODE_DATA_DIR", ""), "file storage directory (env NODE_DATA_DIR; default data/<id>)")
+	fs.BoolVar(&c.Insecure, "insecure", getenv("NODE_INSECURE") == "true", "DEVELOPMENT ONLY: plaintext transports and no authentication (env NODE_INSECURE=true)")
+	fs.StringVar(&c.TLSCA, "tls-ca", env("NODE_TLS_CA", ""), "CA certificate PEM (env NODE_TLS_CA)")
+	fs.StringVar(&c.TLSCert, "tls-cert", env("NODE_TLS_CERT", ""), "node certificate PEM (env NODE_TLS_CERT)")
+	fs.StringVar(&c.TLSKey, "tls-key", env("NODE_TLS_KEY", ""), "node private key PEM (env NODE_TLS_KEY)")
+	fs.StringVar(&c.JWTPublicKey, "jwt-public-key", env("NODE_JWT_PUBLIC_KEY", ""), "ES256 public key PEM for bearer tokens (env NODE_JWT_PUBLIC_KEY)")
+	fs.StringVar(&c.JWTIssuer, "jwt-issuer", env("NODE_JWT_ISSUER", "p2pfs-dev"), "required token issuer")
+	fs.StringVar(&c.JWTAudience, "jwt-audience", env("NODE_JWT_AUDIENCE", "p2pfs"), "required token audience")
+	fs.IntVar(&c.RateLimitRPS, "rate-limit", envInt("NODE_RATE_LIMIT", 50), "REST requests/second per client IP (0 disables)")
+	fs.DurationVar(&c.GossipInterval, "gossip-interval", envDur("NODE_GOSSIP_INTERVAL", time.Second), "gossip period; 0 = static peers only (env NODE_GOSSIP_INTERVAL)")
+	fs.DurationVar(&c.PeerTTL, "peer-ttl", envDur("NODE_PEER_TTL", 5*time.Second), "expire peers without a fresh heartbeat (env NODE_PEER_TTL)")
+	fs.DurationVar(&c.SyncInterval, "sync-interval", envDur("NODE_SYNC_INTERVAL", 2*time.Second), "file sync period; 0 disables (env NODE_SYNC_INTERVAL)")
+	fs.StringVar(&c.AdvertiseHost, "advertise-host", env("NODE_ADVERTISE_HOST", ""), "host peers should dial (env NODE_ADVERTISE_HOST)")
 	var peers peerFlags
 	fs.Var(&peers, "peer", "static peer, repeatable: id,grpc=h:p,tcp=h:p,udp=h:p (env NODE_PEERS, ';'-separated)")
 	fs.DurationVar(&c.ShutdownTimeout, "shutdown-timeout", envDur("NODE_SHUTDOWN_TIMEOUT", 5*time.Second), "max time to drain on shutdown")
@@ -128,6 +167,9 @@ func Parse(args []string, getenv func(string) string, out io.Writer) (Config, er
 		return Config{}, fmt.Errorf("unexpected arguments: %v", fs.Args())
 	}
 	c.Peers = peers
+	if c.DataDir == "" && c.NodeID != "" {
+		c.DataDir = "data/" + c.NodeID
+	}
 	if len(c.Peers) == 0 && getenv("NODE_PEERS") != "" {
 		for _, v := range strings.Split(getenv("NODE_PEERS"), ";") {
 			if strings.TrimSpace(v) == "" {
@@ -156,12 +198,31 @@ func (c Config) Validate() error {
 			errs = append(errs, fmt.Errorf("%s address: %w", a[0], err))
 		}
 	}
+	if c.DataDir == "" {
+		errs = append(errs, errors.New("data directory is required"))
+	}
 	seen := map[string]bool{c.NodeID: true}
 	for _, p := range c.Peers {
 		if seen[p.ID] {
 			errs = append(errs, fmt.Errorf("peer %q is duplicated or is this node", p.ID))
 		}
 		seen[p.ID] = true
+	}
+	if !c.Insecure {
+		for _, f := range [][2]string{{"tls-ca", c.TLSCA}, {"tls-cert", c.TLSCert}, {"tls-key", c.TLSKey}, {"jwt-public-key", c.JWTPublicKey}} {
+			if f[1] == "" {
+				errs = append(errs, fmt.Errorf("-%s is required unless -insecure is set", f[0]))
+			}
+		}
+	}
+	if c.GossipInterval < 0 || c.SyncInterval < 0 {
+		errs = append(errs, errors.New("intervals must not be negative"))
+	}
+	if c.GossipInterval > 0 && c.PeerTTL < 3*c.GossipInterval {
+		errs = append(errs, fmt.Errorf("peer-ttl %s must be at least 3x gossip-interval %s, or healthy peers will flap", c.PeerTTL, c.GossipInterval))
+	}
+	if c.RateLimitRPS < 0 || c.RateLimitRPS > 10_000 {
+		errs = append(errs, fmt.Errorf("rate limit %d out of range [0, 10000]", c.RateLimitRPS))
 	}
 	if c.ShutdownTimeout <= 0 || c.ShutdownTimeout > time.Minute {
 		errs = append(errs, fmt.Errorf("shutdown timeout %s out of range (0, 1m]", c.ShutdownTimeout))

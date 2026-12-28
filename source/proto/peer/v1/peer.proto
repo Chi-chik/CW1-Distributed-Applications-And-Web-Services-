@@ -17,6 +17,18 @@ service PeerService {
   // ListFiles returns file metadata held by the called node, sorted by name,
   // in pages. Errors: INVALID_ARGUMENT for a bad prefix, page size or token.
   rpc ListFiles(ListFilesRequest) returns (ListFilesResponse);
+
+  // Gossip exchanges membership views (push-pull). The caller sends its own
+  // entry plus the peers it believes are alive; the callee merges them and
+  // replies with its own view. Under mutual TLS, self.node_id must equal the
+  // caller's certificate identity (PERMISSION_DENIED otherwise).
+  rpc Gossip(GossipRequest) returns (GossipResponse);
+
+  // FetchFile streams one file. The first message carries only metadata;
+  // later messages carry data (at most 32 KiB each). If expected_sha256_hex
+  // is set and the file has changed since, FAILED_PRECONDITION is returned.
+  // The receiver must verify size and SHA-256 before committing anything.
+  rpc FetchFile(FetchFileRequest) returns (stream FileChunk);
 }
 
 message GetNodeInfoRequest {}
@@ -48,4 +60,38 @@ message ListFilesResponse {
   string node_id = 1;           // who answered (useful through proxies)
   repeated FileMetadata files = 2;
   string next_page_token = 3;   // "" = no more pages
+}
+
+// PeerEntry is one node's membership record. (incarnation, heartbeat) is a
+// version: a higher pair always wins. incarnation is the node's start time,
+// so a restarted node outranks anything remembered about its previous life.
+message PeerEntry {
+  string node_id = 1;
+  string grpc_addr = 2;
+  string tcp_addr = 3;
+  string udp_addr = 4;
+  string http_addr = 5;
+  int64 incarnation = 6;
+  uint64 heartbeat = 7;     // incremented by the owner every gossip round
+  string files_digest = 8;  // SHA-256 over the owner's sorted file versions; changes when files change
+}
+
+message GossipRequest {
+  PeerEntry self = 1;
+  repeated PeerEntry known = 2; // at most 256 entries
+}
+
+message GossipResponse {
+  PeerEntry self = 1;
+  repeated PeerEntry known = 2;
+}
+
+message FetchFileRequest {
+  string name = 1;
+  string expected_sha256_hex = 2; // optional guard against a change since listing
+}
+
+message FileChunk {
+  FileMetadata meta = 1; // set on the first message only
+  bytes data = 2;
 }

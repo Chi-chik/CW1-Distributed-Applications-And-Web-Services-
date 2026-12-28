@@ -24,7 +24,7 @@ func TestIntegratedTwoNodeFlowOverREST(t *testing.T) {
 	defer stopA()
 	b, stopB := startNode(t, "node-b")
 
-	if _, err := b.Registry().AddFile(state.FileMeta{Name: "hello.txt", Size: 11, SHA256: sampleHash}); err != nil {
+	if _, _, err := b.Registry().PutFile(state.FileMeta{Name: "hello.txt", Size: 11, SHA256: sampleHash}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -87,7 +87,7 @@ func TestIntegratedTwoNodeFlowOverREST(t *testing.T) {
 }
 
 func TestStaticPeersFromConfig(t *testing.T) {
-	cfg := testConfig("node-a")
+	cfg := testConfig(t, "node-a")
 	cfg.Peers = append(cfg.Peers, config.PeerSpec{ID: "node-z", GRPC: "127.0.0.1:1"})
 	n, err := New(cfg, quietLogger())
 	if err != nil {

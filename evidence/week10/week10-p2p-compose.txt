@@ -1,0 +1,69 @@
+# Week 10 / final acceptance transcript
+# Captured 2026-12-26 on Darwin/arm64 with the real Dockerfile image
+
+
+== 0. Start three nodes
+ Container p2pfs-node3-1  Started
+ Container p2pfs-node1-1  Started
+ Container p2pfs-node2-1  Started
+   ok: all containers healthy
+NAME                IMAGE               COMMAND                 SERVICE             CREATED             STATUS                   PORTS
+p2pfs-node1-1       p2pfs-node:dev      "/usr/local/bin/node"   node1               7 seconds ago       Up 6 seconds (healthy)   7070/tcp, 9090/tcp, 7070/udp, 127.0.0.1:8081->8080/tcp
+p2pfs-node2-1       p2pfs-node:dev      "/usr/local/bin/node"   node2               7 seconds ago       Up 6 seconds (healthy)   7070/tcp, 9090/tcp, 7070/udp, 127.0.0.1:8082->8080/tcp
+p2pfs-node3-1       p2pfs-node:dev      "/usr/local/bin/node"   node3               7 seconds ago       Up 6 seconds (healthy)   7070/tcp, 9090/tcp, 7070/udp, 127.0.0.1:8083->8080/tcp
+
+== 1. Discovery: each node learns the other two through gossip
+   ok: full membership
+   :8081 sees: node2 node3 
+   :8082 sees: node1 node3 
+   :8083 sees: node1 node2 
+
+== 2. Authenticated upload to node1, secure transfer to node2 and node3
+  "name": "report.txt",
+  "sha256": "ba8b0ce624a92a659ae468c1ebb1c8e6f5a5fc7c75f4846bacc46b0fbe8134ab",
+   ok: report.txt replicated with identical SHA-256
+   :8082 content sha256 ba8b0ce624a92a659ae468c1ebb1c8e6f5a5fc7c75f4846bacc46b0fbe8134ab (matches)
+   :8083 content sha256 ba8b0ce624a92a659ae468c1ebb1c8e6f5a5fc7c75f4846bacc46b0fbe8134ab (matches)
+
+== 3. Conflict: different content under one name on node2 and node3
+   ok: all three converge on one version
+   winner sha256: da402f28c99066cce4dff4c4b32f42e7f87dc57e89f81a9dcb34f3121afd19a5 (rule: newest updatedAt, then greater SHA-256)
+
+== 4. Failure: stop node3; node1 and node2 expire it
+   ok: node3 expired everywhere
+   uploaded while-down.txt to node2
+
+== 5. Recovery: restart node3; it re-announces, rejoins and catches up
+   ok: node3 back in membership
+   ok: node3 has the file it missed
+
+== 6. Rejections (bounded, explicit errors)
+   no token on write:        401
+   reader token on write:    403
+   wrong hash on upload:     422
+   unsafe name:              422
+
+== 7. Diagnostics from node3
+     "peers": 2,
+     "files": 3,
+       "published": 3,
+       "dropped": 0,
+           "dropped": 0,
+           "dropped": 0,
+           "dropped": 0,
+       "rounds": 1,
+       "failedExchanges": 0
+       "fetched": 1,
+       "failed": 0,
+       "upToDate": 5,
+       "conflictsResolvedForRemote": 0
+
+== 8. Log excerpt (node3: rejoin and sync)
+   {"time":"2026-12-26T13:41:16.587528597Z","level":"INFO","msg":"file synced","node":"node3","component":"sync","file":"report.txt","from":"node1","sha256":"ba8b0ce624a92a659ae468c1ebb1c8e6f5a5fc7c75f48
+   {"time":"2026-12-26T13:41:18.583150208Z","level":"INFO","msg":"conflict resolved in favour of peer","node":"node3","component":"sync","file":"shared.txt","peer":"node2","local":"1798292476773/3972319f
+   {"time":"2026-12-26T13:41:18.585428958Z","level":"INFO","msg":"file synced","node":"node3","component":"sync","file":"shared.txt","from":"node2","sha256":"da402f28c99066cce4dff4c4b32f42e7f87dc57e89f81
+   {"time":"2026-12-26T13:41:24.737271253Z","level":"INFO","msg":"peer joined via gossip","node":"node3","component":"gossip","peer":"node1","grpc":"node1:9090"}
+   {"time":"2026-12-26T13:41:24.737326086Z","level":"INFO","msg":"peer joined via gossip","node":"node3","component":"gossip","peer":"node2","grpc":"node2:9090"}
+   {"time":"2026-12-26T13:41:24.74256942Z","level":"INFO","msg":"file synced","node":"node3","component":"sync","file":"while-down.txt","from":"node1","sha256":"5e6c1ee0c00cbfae4c19f2fec6f379fe268527a167
+
+Stack left running. Stop with: docker compose down   (add -v to delete data)

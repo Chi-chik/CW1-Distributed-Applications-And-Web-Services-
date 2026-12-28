@@ -1,0 +1,9 @@
+.git
+**/bin
+**/data
+certs
+.env
+docs
+learning
+*.md
+!source/**

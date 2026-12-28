@@ -4,6 +4,7 @@ package node
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -13,13 +14,19 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 
 	"p2pfs/gen/peerv1"
 	"p2pfs/internal/config"
+	"p2pfs/internal/events"
+	"p2pfs/internal/gossip"
 	"p2pfs/internal/httpapi"
 	"p2pfs/internal/ipc"
 	"p2pfs/internal/rpc"
+	"p2pfs/internal/security"
 	"p2pfs/internal/state"
+	"p2pfs/internal/storage"
+	"p2pfs/internal/syncer"
 )
 
 // component is anything the node starts and stops.
@@ -35,14 +42,24 @@ type Node struct {
 	log     *slog.Logger
 	started time.Time
 	reg     *state.Registry
+	mat     *security.Material // nil in insecure mode
 
-	httpLn  net.Listener
-	httpSrv *http.Server
-	tcp     *ipc.TCPServer
-	udp     *ipc.UDPServer
-	grpcLn  net.Listener
-	grpcSrv *grpc.Server
-	pool    *rpc.Pool
+	httpLn      net.Listener
+	httpSrv     *http.Server
+	httpConns   *connTracker
+	tcp         *ipc.TCPServer
+	udp         *ipc.UDPServer
+	grpcLn      net.Listener
+	grpcSrv     *grpc.Server
+	pool        *rpc.Pool
+	store       *storage.Store
+	bus         *events.Bus
+	gossip      *gossip.Engine
+	syncer      *syncer.Syncer
+	incarnation int64
+	counts      *eventCounter
+	bgCtx       context.Context // cancelled when the node stops; for background loops
+	bgStop      context.CancelFunc
 
 	components []component
 }
@@ -59,6 +76,26 @@ func New(cfg config.Config, log *slog.Logger) (n *Node, err error) {
 		}
 	}()
 
+	// Security material is loaded and checked before anything binds.
+	var mat *security.Material
+	var verifier *security.Verifier
+	if cfg.Insecure {
+		log.Warn("INSECURE MODE: plaintext transports and no authentication. Development use only.")
+	} else {
+		if mat, err = security.LoadMaterial(cfg.TLSCA, cfg.TLSCert, cfg.TLSKey); err != nil {
+			return nil, fmt.Errorf("tls: %w", err)
+		}
+		if mat.ID != cfg.NodeID {
+			return nil, fmt.Errorf("tls: certificate identity %q does not match node id %q", mat.ID, cfg.NodeID)
+		}
+		pub, err := security.LoadPublicKey(cfg.JWTPublicKey)
+		if err != nil {
+			return nil, fmt.Errorf("jwt public key: %w", err)
+		}
+		verifier = &security.Verifier{Key: pub, Issuer: cfg.JWTIssuer, Audience: cfg.JWTAudience,
+			MaxTTL: time.Hour, Leeway: 30 * time.Second}
+	}
+
 	httpLn, err := net.Listen("tcp", cfg.HTTPAddr)
 	if err != nil {
 		return nil, fmt.Errorf("bind http %s: %w", cfg.HTTPAddr, err)
@@ -70,6 +107,10 @@ func New(cfg config.Config, log *slog.Logger) (n *Node, err error) {
 		return nil, fmt.Errorf("bind tcp %s: %w", cfg.TCPAddr, err)
 	}
 	closers = append(closers, tcpLn.Close)
+	if mat != nil {
+		httpLn = tls.NewListener(httpLn, mat.ServerTLS())     // REST: server TLS + JWT
+		tcpLn = tls.NewListener(tcpLn, mat.MutualServerTLS()) // node-to-node: mutual TLS
+	}
 
 	udpPC, err := net.ListenPacket("udp", cfg.UDPAddr)
 	if err != nil {
@@ -83,21 +124,52 @@ func New(cfg config.Config, log *slog.Logger) (n *Node, err error) {
 	}
 	closers = append(closers, grpcLn.Close)
 
-	n = &Node{cfg: cfg, log: log, started: time.Now(), httpLn: httpLn, grpcLn: grpcLn}
+	n = &Node{cfg: cfg, log: log, started: time.Now(), httpLn: httpLn, grpcLn: grpcLn, mat: mat}
 	n.reg = state.NewRegistry(cfg.NodeID, time.Now)
-	n.pool = rpc.NewPool(nil) // plaintext in CW1; mutual TLS arrives in Week 9
 
-	// Manual bootstrap: statically configured peers never expire.
-	for _, ps := range cfg.Peers {
+	n.store, err = storage.Open(cfg.DataDir, state.MaxFileSize, 8, log.With("component", "storage"))
+	if err != nil {
+		return nil, err
+	}
+	// Load what's already on disk *before* wiring events: restarting
+	// shouldn't announce every existing file as new.
+	for _, m := range n.store.List() {
+		if _, _, err := n.reg.PutFile(toFileMeta(m)); err != nil {
+			return nil, fmt.Errorf("load %s: %w", m.Name, err)
+		}
+	}
+	n.store.OnChange = n.onStoreChange
+
+	n.bus = events.New(cfg.NodeID)
+	n.reg.SetPublisher(n.bus)
+	n.counts = &eventCounter{byType: map[events.Type]uint64{}}
+	n.bgCtx, n.bgStop = context.WithCancel(context.Background())
+	if mat != nil {
+		n.pool = rpc.NewPool(func(serverName string) credentials.TransportCredentials {
+			return credentials.NewTLS(mat.ClientTLS(serverName))
+		})
+	} else {
+		n.pool = rpc.NewPool(nil)
+	}
+
+	// CW1 mode (no gossip): configured peers are permanent static peers.
+	// With gossip they are only seeds; membership comes from gossip.
+	staticPeers := cfg.Peers
+	if cfg.GossipInterval > 0 {
+		staticPeers = nil
+	}
+	for _, ps := range staticPeers {
 		if _, err := n.reg.AddPeer(state.Peer{ID: ps.ID, Source: "static",
 			Addrs: state.Addresses{HTTP: ps.HTTP, TCP: ps.TCP, UDP: ps.UDP, GRPC: ps.GRPC}}); err != nil {
 			return nil, fmt.Errorf("static peer %s: %w", ps.ID, err)
 		}
 	}
 
+	stopping := make(chan struct{})
 	n.httpSrv = &http.Server{
 		Handler: httpapi.NewRouter(httpapi.Deps{
-			NodeID: cfg.NodeID, Started: n.started, Now: time.Now, Registry: n.reg, Peers: n, Log: log,
+			NodeID: cfg.NodeID, Started: n.started, Now: time.Now, Registry: n.reg, Peers: n, Events: n.bus, Files: n, Diagnostics: n.Diagnostics, Stopping: stopping, Log: log,
+			Auth: verifier, RateLimitRPS: cfg.RateLimitRPS,
 		}),
 		ReadHeaderTimeout: 5 * time.Second, // slowloris protection
 		ReadTimeout:       10 * time.Second,
@@ -106,22 +178,45 @@ func New(cfg config.Config, log *slog.Logger) (n *Node, err error) {
 		MaxHeaderBytes:    16 << 10,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
-	n.tcp = ipc.NewTCPServer(tcpLn, cfg.NodeID, n.handleMessage, log.With("transport", "tcp"))
-	n.udp = ipc.NewUDPServer(udpPC, cfg.NodeID, n.handleMessage, log.With("transport", "udp"))
-	n.grpcSrv = rpc.NewGRPCServer(log.With("transport", "grpc"))
-	peerv1.RegisterPeerServiceServer(n.grpcSrv, &rpc.Server{Reg: n.reg, Started: n.started})
+	n.httpConns = newConnTracker()
+	n.httpSrv.ConnState = n.httpConns.hook
+	n.httpSrv.RegisterOnShutdown(func() { close(stopping) })
+	n.tcp = ipc.NewTCPServer(tcpLn, cfg.NodeID, n.handleTCP, log.With("transport", "tcp"))
+	n.tcp.Identify = security.PeerIdentity
+	n.udp = ipc.NewUDPServer(udpPC, cfg.NodeID, n.handleUDP, log.With("transport", "udp"))
+	var grpcOpts []grpc.ServerOption
+	if mat != nil {
+		grpcOpts = append(grpcOpts, grpc.Creds(credentials.NewTLS(mat.MutualServerTLS())))
+	}
+	n.grpcSrv = rpc.NewGRPCServer(log.With("transport", "grpc"), grpcOpts...)
+	n.incarnation = time.Now().UnixNano()
+	n.initP2P(cfg, log)
+	rpcSrv := &rpc.Server{Reg: n.reg, Started: n.started, Open: n.OpenFile}
+	if n.gossip != nil {
+		rpcSrv.OnGossip = n.gossip.Handle
+	}
+	peerv1.RegisterPeerServiceServer(n.grpcSrv, rpcSrv)
 
+	// Subscribers are listed first so they are stopped last: events
+	// published while the transports shut down still get logged.
+	audit := n.bus.Subscribe("audit-log", 256, nil)
+	counter := n.bus.Subscribe("diagnostics", 256, nil)
 	n.components = []component{
+		{"audit-subscriber", func() error { audit.Run(n.bgCtx, n.logEvent); return nil }, closeSub(audit)},
+		{"counter-subscriber", func() error { counter.Run(n.bgCtx, n.counts.add); return nil }, closeSub(counter)},
 		{"http", func() error {
 			if err := n.httpSrv.Serve(httpLn); !errors.Is(err, http.ErrServerClosed) {
 				return err
 			}
 			return nil
-		}, n.httpSrv.Shutdown},
+		}, n.stopHTTP},
 		{"tcp", n.tcp.Serve, n.tcp.Shutdown},
 		{"udp", n.udp.Serve, n.udp.Shutdown},
 		{"grpc", func() error { return n.grpcSrv.Serve(grpcLn) }, n.stopGRPC},
 	}
+	// Background loops go last so they stop first, before the servers
+	// they talk through.
+	n.components = append(n.components, n.p2pComponents()...)
 	return n, nil
 }
 
@@ -133,6 +228,24 @@ func (n *Node) HTTPAddr() string { return n.httpLn.Addr().String() }
 func (n *Node) TCPAddr() string  { return n.tcp.Addr() }
 func (n *Node) UDPAddr() string  { return n.udp.Addr() }
 func (n *Node) GRPCAddr() string { return n.grpcLn.Addr().String() }
+
+// stopHTTP drains in-flight requests. If the window expires it force-closes
+// every connection. That is only an error if a request was still being
+// served: connections that were idle or had not yet sent a request (net/http
+// treats those as busy for 5 s) lose nothing when closed. See connTracker.
+func (n *Node) stopHTTP(ctx context.Context) error {
+	err := n.httpSrv.Shutdown(ctx)
+	if err == nil {
+		return nil
+	}
+	active := n.httpConns.active()
+	_ = n.httpSrv.Close()
+	if active > 0 {
+		return fmt.Errorf("http forced close with %d request(s) in flight: %w", active, err)
+	}
+	n.log.Debug("http shutdown window expired with no request in flight; closed idle connections")
+	return nil
+}
 
 // stopGRPC drains in-flight RPCs, but if that takes longer than the
 // shutdown window it forces connections closed rather than hanging.
@@ -165,7 +278,7 @@ func (n *Node) Run(ctx context.Context) error {
 	}
 	n.log.Info("node started", "id", n.cfg.NodeID,
 		"http", n.HTTPAddr(), "tcp", n.TCPAddr(), "udp", n.UDPAddr(), "grpc", n.GRPCAddr(),
-		"staticPeers", len(n.cfg.Peers))
+		"secure", n.mat != nil, "staticPeers", len(n.cfg.Peers), "dataDir", n.cfg.DataDir, "files", len(n.store.List()))
 
 	var runErr error
 	select {
@@ -185,7 +298,9 @@ func (n *Node) Run(ctx context.Context) error {
 			runErr = errors.Join(runErr, fmt.Errorf("stop %s: %w", c.name, err))
 		}
 	}
+	n.bgStop()
 	wg.Wait() // every serve goroutine has returned: nothing left running
+	n.bus.Close()
 	if err := n.pool.Close(); err != nil {
 		runErr = errors.Join(runErr, fmt.Errorf("close rpc pool: %w", err))
 	}

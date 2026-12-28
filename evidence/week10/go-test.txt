@@ -1,0 +1,25 @@
+# Week 10 test evidence (tags week10, final-cw2)
+# Produced 28 December 2026 from a clean copy of the week10 source, go1.27.5 linux/amd64. Output unedited.
+
+$ go test -count=1 -v ./internal/gossip ./internal/syncer
+--- PASS: TestTargetsRespectFanoutAndRetrySeedsOnlyWhileAbsent (0.00s)
+--- PASS: TestEntryRoundTrip (0.00s)
+ok  	p2pfs/internal/gossip	0.005s
+--- PASS: TestVersionOrderIsDeterministic (0.00s)
+--- PASS: TestFetchRejectsTamperedContent (0.00s)
+    --- PASS: TestFetchRejectsTamperedContent/same_size,_different_bytes (0.00s)
+    --- PASS: TestFetchRejectsTamperedContent/truncated (0.00s)
+    --- PASS: TestFetchRejectsTamperedContent/padded (0.00s)
+    --- PASS: TestFetchRejectsTamperedContent/metadata_swapped (0.00s)
+    --- PASS: TestFetchRejectsTamperedContent/no_metadata (0.00s)
+--- PASS: TestFetchAcceptsHonestContentInChunks (0.00s)
+ok  	p2pfs/internal/syncer	0.008s
+
+$ go test -count=1 -v -run "ThreeNode|Gossip" ./internal/node
+--- PASS: TestThreeNodeDiscoveryTransferConflictAndRecovery (2.02s)
+--- PASS: TestGossipCannotSpeakForAnotherNode (0.01s)
+ok  	p2pfs/internal/node	2.035s
+
+$ go test -race -count=1 ./internal/gossip ./internal/syncer
+ok  	p2pfs/internal/gossip	1.016s
+ok  	p2pfs/internal/syncer	1.020s

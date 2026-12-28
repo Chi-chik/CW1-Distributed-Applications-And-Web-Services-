@@ -23,7 +23,7 @@ func startServer(t *testing.T, files ...string) (string, *state.Registry) {
 	t.Helper()
 	reg := state.NewRegistry("srv", nil)
 	for _, f := range files {
-		if _, err := reg.AddFile(state.FileMeta{Name: f, Size: 1, SHA256: hash}); err != nil {
+		if _, _, err := reg.PutFile(state.FileMeta{Name: f, Size: 1, SHA256: hash}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -42,7 +42,7 @@ func client(t *testing.T, addr string) peerv1.PeerServiceClient {
 	t.Helper()
 	p := NewPool(nil)
 	t.Cleanup(func() { p.Close() })
-	c, err := p.Client(addr)
+	c, err := p.Client(addr, "srv")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,13 +170,13 @@ func TestDomainErrorMapping(t *testing.T) {
 func TestPoolReusesConnectionsAndRefusesAfterClose(t *testing.T) {
 	addr, _ := startServer(t)
 	p := NewPool(nil)
-	p.Client(addr)
-	p.Client(addr)
+	p.Client(addr, "srv")
+	p.Client(addr, "srv")
 	if len(p.conns) != 1 {
 		t.Fatalf("want 1 cached conn, got %d", len(p.conns))
 	}
 	p.Close()
-	if _, err := p.Client(addr); !errors.Is(err, ErrPoolClosed) {
+	if _, err := p.Client(addr, "srv"); !errors.Is(err, ErrPoolClosed) {
 		t.Fatalf("want ErrPoolClosed, got %v", err)
 	}
 }
