@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"time"
 
@@ -33,7 +34,7 @@ func (n *Node) ProbePeer(ctx context.Context, id string) (httpapi.ProbeResult, e
 
 	if p.Addrs.TCP != "" {
 		res.TCP = timed(ctx, func(c context.Context) error {
-			_, err := ipc.TCPRequest(c, p.Addrs.TCP, ping())
+			_, err := ipc.TCPRequestTLS(c, p.Addrs.TCP, ping(), n.clientTLS(id))
 			return err
 		})
 	}
@@ -45,7 +46,7 @@ func (n *Node) ProbePeer(ctx context.Context, id string) (httpapi.ProbeResult, e
 	}
 	if p.Addrs.GRPC != "" {
 		res.GRPC = timed(ctx, func(c context.Context) error {
-			cl, err := n.pool.Client(p.Addrs.GRPC)
+			cl, err := n.pool.Client(p.Addrs.GRPC, id)
 			if err != nil {
 				return err
 			}
@@ -86,7 +87,7 @@ func (n *Node) RemoteFiles(ctx context.Context, id string) ([]state.FileMeta, er
 	if p.Addrs.GRPC == "" {
 		return nil, fmt.Errorf("%w: peer %q has no gRPC address", state.ErrInvalid, id)
 	}
-	cl, err := n.pool.Client(p.Addrs.GRPC)
+	cl, err := n.pool.Client(p.Addrs.GRPC, id)
 	if err != nil {
 		return nil, err
 	}
@@ -118,4 +119,13 @@ func fromStatus(peer string, err error) error {
 		return fmt.Errorf("%w: %s", state.ErrInvalid, status.Convert(err).Message())
 	}
 	return err
+}
+
+// clientTLS returns a mutual-TLS client config that verifies the peer's
+// certificate names peerID, or nil in insecure mode.
+func (n *Node) clientTLS(peerID string) *tls.Config {
+	if n.mat == nil {
+		return nil
+	}
+	return n.mat.ClientTLS(peerID)
 }

@@ -1,6 +1,6 @@
 # p2pfs: a distributed file sharing service in Go
 
-A learning build of a peer-to-peer file sharing node, following the 6CC545 *Distributed Applications and Web Services* syllabus week by week. Each week is a git tag (`week01` … `week08`, `final-cw1`), and each has a learning note in `learning/`.
+A learning build of a peer-to-peer file sharing node, following the 6CC545 *Distributed Applications and Web Services* syllabus week by week. Each week is a git tag (`week01` … `week09`, `final-cw1`), and each has a learning note in `learning/`.
 
 ## Prerequisites
 

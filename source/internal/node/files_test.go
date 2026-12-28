@@ -107,6 +107,9 @@ func TestConcurrentUploadsKeepRegistryAndDiskConsistent(t *testing.T) {
 		go func(i int) { defer wg.Done(); put(t, url, versions[i%2], nil) }(i)
 	}
 	wg.Wait()
+	// Well-behaved clients release idle connections; otherwise a spare
+	// connection that never carried a request delays server shutdown.
+	http.DefaultClient.CloseIdleConnections()
 
 	reg, _ := n.Registry().File("race.bin")
 	rc, disk, _ := n.store.Open("race.bin")

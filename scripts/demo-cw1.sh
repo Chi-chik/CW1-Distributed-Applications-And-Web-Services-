@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Two-node CW1 demonstration: REST, state, TCP, UDP and gRPC, with failure cases.
 # Usage: scripts/demo-cw1.sh        (from the repository root; needs go, curl)
+# Runs in -insecure (plaintext, no auth) development mode, which is the CW1 scope.
+# CW2 security is demonstrated by scripts/demo-cw2.sh.
 set -uo pipefail
 cd "$(dirname "$0")/../source"
 
@@ -9,8 +11,8 @@ LOGS=$(mktemp -d)
 go build -o "$BIN/node" ./cmd/node && go build -o "$BIN/p2pctl" ./cmd/p2pctl || exit 1
 
 DATA=$(mktemp -d)
-N1="-data $DATA/node1 -id node1 -http 127.0.0.1:8081 -tcp 127.0.0.1:7081 -udp 127.0.0.1:7081 -grpc 127.0.0.1:9081"
-N2="-data $DATA/node2 -id node2 -http 127.0.0.1:8082 -tcp 127.0.0.1:7082 -udp 127.0.0.1:7082 -grpc 127.0.0.1:9082"
+N1="-insecure -data $DATA/node1 -id node1 -http 127.0.0.1:8081 -tcp 127.0.0.1:7081 -udp 127.0.0.1:7081 -grpc 127.0.0.1:9081"
+N2="-insecure -data $DATA/node2 -id node2 -http 127.0.0.1:8082 -tcp 127.0.0.1:7082 -udp 127.0.0.1:7082 -grpc 127.0.0.1:9082"
 P2="node2,tcp=127.0.0.1:7082,udp=127.0.0.1:7082,grpc=127.0.0.1:9082"
 P1="node1,tcp=127.0.0.1:7081,udp=127.0.0.1:7081,grpc=127.0.0.1:9081"
 

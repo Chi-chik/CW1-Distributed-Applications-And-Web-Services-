@@ -17,13 +17,36 @@ type PongBody struct {
 	Files  int              `json:"files"`
 }
 
-// handleMessage is the single dispatcher behind both TCP and UDP.
-// Transports deliver validated envelopes; this decides what they mean.
-// It reads and updates state only through the Registry.
-func (n *Node) handleMessage(ctx context.Context, req ipc.Envelope) (ipc.Envelope, error) {
-	// Hearing from a known peer is evidence it's alive.
-	if _, err := n.reg.Peer(req.From); err == nil {
-		_ = n.reg.TouchPeer(req.From, 0)
+// handleTCP serves TCP messages. In secure mode the connection is mutual
+// TLS, so the sender's identity is proven by its certificate: a message
+// claiming to be from someone else is rejected, and only proven senders
+// count as evidence that a peer is alive.
+func (n *Node) handleTCP(ctx context.Context, req ipc.Envelope) (ipc.Envelope, error) {
+	trusted := n.mat == nil // insecure dev mode trusts the envelope
+	if id, ok := ipc.PeerIdentity(ctx); ok {
+		if req.From != id {
+			return ipc.Envelope{}, fmt.Errorf("sender %q does not match certificate identity %q", req.From, id)
+		}
+		trusted = true
+	}
+	return n.dispatch(req, trusted)
+}
+
+// handleUDP serves UDP messages. UDP here is unauthenticated (no DTLS), so in
+// secure mode it answers pings but never changes state: a spoofed datagram
+// can't make a dead peer look alive.
+func (n *Node) handleUDP(ctx context.Context, req ipc.Envelope) (ipc.Envelope, error) {
+	return n.dispatch(req, n.mat == nil)
+}
+
+// dispatch decides what a validated envelope means. It reads and updates
+// state only through the Registry.
+func (n *Node) dispatch(req ipc.Envelope, trustedSender bool) (ipc.Envelope, error) {
+	// Hearing from a known, proven peer is evidence it's alive.
+	if trustedSender {
+		if _, err := n.reg.Peer(req.From); err == nil {
+			_ = n.reg.TouchPeer(req.From, 0)
+		}
 	}
 
 	switch req.Type {

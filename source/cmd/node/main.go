@@ -5,6 +5,8 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -40,7 +42,21 @@ func healthcheck() int {
 		return 1
 	}
 	c := http.Client{Timeout: 2 * time.Second}
-	resp, err := c.Get("http://127.0.0.1:" + port + "/healthz")
+	url := "http://127.0.0.1:" + port + "/healthz"
+	if os.Getenv("NODE_INSECURE") != "true" {
+		// Secure mode: HTTPS, verified against our CA. The node cert carries
+		// DNS:localhost and IP:127.0.0.1 precisely so this check can verify it.
+		caPEM, err := os.ReadFile(os.Getenv("NODE_TLS_CA"))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "healthcheck: CA:", err)
+			return 1
+		}
+		pool := x509.NewCertPool()
+		pool.AppendCertsFromPEM(caPEM)
+		c.Transport = &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS13}}
+		url = "https://127.0.0.1:" + port + "/healthz"
+	}
+	resp, err := c.Get(url)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "healthcheck:", err)
 		return 1

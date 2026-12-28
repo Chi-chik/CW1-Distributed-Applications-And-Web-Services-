@@ -39,6 +39,17 @@ Problems recorded this week:
 - **File permissions:** individual certificate files are mounted because `certs/` is mode 0700; named volumes take `/data` ownership from the image (`COPY --chown=65532`).
 - **Evidence:** the original Week 8 snapshot contained a Compose transcript dated 21 October 2026 and built from a stand-in image rather than this Dockerfile. It was not committed. Week 8 evidence is a `docker compose config` run on this tag (28 Dec) and a live run from the finished tree (26 Dec) in `evidence/final-acceptance/`.
 
+## 28 Dec 2026: Week 9 (`week09`)
+
+Committed on 28 December 2026. I applied this code and made this commit.
+
+TLS 1.3 on REST; mutual TLS on gRPC and TCP with the certificate identity required to equal the node ID; ES256 JWT validation (algorithm, signature, issuer, audience, expiry, role) with `reader` and `writer` roles; a per-client rate limit; `scripts/gen-certs.sh` for local development certificates (git-ignored); and `docs/threat-model.md`. Security is the default and `-insecure` is opt-in and logged. Reasoning in `learning/week09.md`; evidence in `evidence/week09/`.
+
+Problems recorded this week:
+
+- **Late mTLS rejection:** with TLS 1.3 a rejected client certificate is reported on the first read, not on `Dial`, so the tests check the first RPC.
+- **Evidence:** the original Week 9 snapshot contained a security transcript dated 21 October 2026. It was not committed. A live security run from the finished tree (26 Dec) is in `evidence/final-acceptance/week09-security.txt`.
+
 ## Feedback acted upon
 
 None received for CW2.

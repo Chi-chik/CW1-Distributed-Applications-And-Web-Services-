@@ -2,6 +2,7 @@ package ipc
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -61,6 +62,10 @@ type TCPServer struct {
 	Log         *slog.Logger
 	IdleTimeout time.Duration // max wait for the next request on a connection
 	MaxConns    int
+
+	// Identify, used with a TLS listener, maps the verified handshake to a
+	// peer identity that handlers can read with PeerIdentity(ctx).
+	Identify func(tls.ConnectionState) (string, error)
 
 	ln     net.Listener
 	mu     sync.Mutex
@@ -135,6 +140,26 @@ func (s *TCPServer) handleConn(c net.Conn) {
 	defer c.Close()
 	remote := c.RemoteAddr().String()
 
+	// With a TLS listener, finish the handshake up front (bounded by a
+	// deadline) and record who the verified client certificate says it is.
+	connCtx := s.ctx
+	if tc, ok := c.(*tls.Conn); ok {
+		_ = tc.SetDeadline(time.Now().Add(5 * time.Second))
+		if err := tc.Handshake(); err != nil {
+			s.Log.Warn("tcp tls handshake failed", "remote", remote, "err", err)
+			return
+		}
+		_ = tc.SetDeadline(time.Time{})
+		if s.Identify != nil {
+			id, err := s.Identify(tc.ConnectionState())
+			if err != nil {
+				s.Log.Warn("tcp peer identity rejected", "remote", remote, "err", err)
+				return
+			}
+			connCtx = context.WithValue(connCtx, peerIDKey{}, id)
+		}
+	}
+
 	for {
 		_ = c.SetReadDeadline(time.Now().Add(s.IdleTimeout))
 		payload, err := readFrame(c, MaxTCPFrame)
@@ -162,7 +187,7 @@ func (s *TCPServer) handleConn(c net.Conn) {
 			continue
 		}
 
-		ctx, cancel := context.WithTimeout(s.ctx, 5*time.Second)
+		ctx, cancel := context.WithTimeout(connCtx, 5*time.Second)
 		resp, err := s.Handler(ctx, req)
 		cancel()
 		if err != nil {
@@ -224,9 +249,23 @@ func codeFor(err error) string {
 // DefaultTimeout applies when the caller's context has no deadline.
 const DefaultTimeout = 3 * time.Second
 
-// TCPRequest dials addr, sends req, and waits for the matching reply.
-// The context's deadline (or DefaultTimeout) bounds dial, write and read.
+type peerIDKey struct{}
+
+// PeerIdentity returns the TLS-verified identity of the sender, if any.
+func PeerIdentity(ctx context.Context) (string, bool) {
+	id, ok := ctx.Value(peerIDKey{}).(string)
+	return id, ok
+}
+
+// TCPRequest dials addr in plaintext; see TCPRequestTLS.
 func TCPRequest(ctx context.Context, addr string, req Envelope) (Envelope, error) {
+	return TCPRequestTLS(ctx, addr, req, nil)
+}
+
+// TCPRequestTLS dials addr (over TLS if cfg != nil), sends req, and waits for
+// the matching reply. The context's deadline (or DefaultTimeout) bounds dial,
+// handshake, write and read.
+func TCPRequestTLS(ctx context.Context, addr string, req Envelope, cfg *tls.Config) (Envelope, error) {
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, DefaultTimeout)
@@ -240,10 +279,17 @@ func TCPRequest(ctx context.Context, addr string, req Envelope) (Envelope, error
 		return Envelope{}, err
 	}
 
-	var d net.Dialer
-	c, err := d.DialContext(ctx, "tcp", addr)
-	if err != nil {
-		return Envelope{}, fmt.Errorf("tcp dial %s: %w", addr, err)
+	var c net.Conn
+	var err2 error
+	if cfg != nil {
+		d := tls.Dialer{Config: cfg}
+		c, err2 = d.DialContext(ctx, "tcp", addr) // includes the handshake
+	} else {
+		var d net.Dialer
+		c, err2 = d.DialContext(ctx, "tcp", addr)
+	}
+	if err2 != nil {
+		return Envelope{}, fmt.Errorf("tcp dial %s: %w", addr, err2)
 	}
 	defer c.Close()
 

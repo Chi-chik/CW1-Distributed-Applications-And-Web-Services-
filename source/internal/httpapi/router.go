@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"p2pfs/internal/events"
+	"p2pfs/internal/security"
 	"p2pfs/internal/state"
 )
 
@@ -30,6 +31,11 @@ type Deps struct {
 	Stopping     <-chan struct{}
 	Log          *slog.Logger
 	MaxBodyBytes int64
+	// Auth, if set, requires a valid bearer token on every route except
+	// /healthz. nil means insecure development mode.
+	Auth *security.Verifier
+	// RateLimitRPS > 0 enables per-client-IP rate limiting.
+	RateLimitRPS int
 }
 
 type api struct {
@@ -48,36 +54,43 @@ func NewRouter(d Deps) http.Handler {
 	a := &api{Deps: d}
 
 	mux := http.NewServeMux()
+	R, W := security.RoleReader, security.RoleWriter
+
+	// Health stays unauthenticated: orchestrators must be able to probe it.
 	mux.Handle("GET /healthz", HealthHandler(d.NodeID, d.Started, d.Now))
-	mux.HandleFunc("GET /v1/node", a.getNode)
-	mux.HandleFunc("POST /v1/node/status", a.setStatus)
-	mux.HandleFunc("GET /v1/state", a.getState)
+
+	mux.HandleFunc("GET /v1/node", a.need(R, a.getNode))
+	mux.HandleFunc("POST /v1/node/status", a.need(W, a.setStatus))
+	mux.HandleFunc("GET /v1/state", a.need(R, a.getState))
 	if d.Events != nil {
-		mux.HandleFunc("GET /v1/events", a.streamEvents)
+		mux.HandleFunc("GET /v1/events", a.need(R, a.streamEvents))
 	}
 	if d.Diagnostics != nil {
-		mux.HandleFunc("GET /v1/diagnostics", a.diagnostics)
+		mux.HandleFunc("GET /v1/diagnostics", a.need(R, a.diagnostics))
 	}
 
-	mux.HandleFunc("GET /v1/peers", a.listPeers)
-	mux.HandleFunc("POST /v1/peers", a.addPeer)
-	mux.HandleFunc("GET /v1/peers/{id}", a.getPeer)
-	mux.HandleFunc("DELETE /v1/peers/{id}", a.deletePeer)
-
+	mux.HandleFunc("GET /v1/peers", a.need(R, a.listPeers))
+	mux.HandleFunc("POST /v1/peers", a.need(W, a.addPeer))
+	mux.HandleFunc("GET /v1/peers/{id}", a.need(R, a.getPeer))
+	mux.HandleFunc("DELETE /v1/peers/{id}", a.need(W, a.deletePeer))
 	if d.Peers != nil {
-		mux.HandleFunc("POST /v1/peers/{id}/probe", a.probePeer)
-		mux.HandleFunc("GET /v1/peers/{id}/files", a.remoteFiles)
+		mux.HandleFunc("POST /v1/peers/{id}/probe", a.need(W, a.probePeer))
+		mux.HandleFunc("GET /v1/peers/{id}/files", a.need(R, a.remoteFiles))
 	}
 
-	mux.HandleFunc("GET /v1/files", a.listFiles)
-	mux.HandleFunc("GET /v1/files/{name}", a.getFile)
+	mux.HandleFunc("GET /v1/files", a.need(R, a.listFiles))
+	mux.HandleFunc("GET /v1/files/{name}", a.need(R, a.getFile))
 	if d.Files != nil {
-		mux.HandleFunc("PUT /v1/files/{name}", a.putFile)
-		mux.HandleFunc("GET /v1/files/{name}/content", a.getFileContent)
-		mux.HandleFunc("DELETE /v1/files/{name}", a.deleteFile)
+		mux.HandleFunc("PUT /v1/files/{name}", a.need(W, a.putFile))
+		mux.HandleFunc("GET /v1/files/{name}/content", a.need(R, a.getFileContent))
+		mux.HandleFunc("DELETE /v1/files/{name}", a.need(W, a.deleteFile))
 	}
 
-	return withCommon(jsonMuxErrors(mux), d.Log)
+	var h http.Handler = jsonMuxErrors(mux)
+	if d.RateLimitRPS > 0 {
+		h = newRateLimiter(d.RateLimitRPS).middleware(h)
+	}
+	return withCommon(h, d.Log)
 }
 
 // jsonMuxErrors rewrites the mux's built-in plain-text 404 and 405 replies

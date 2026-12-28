@@ -13,10 +13,13 @@ import (
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
 	"p2pfs/gen/peerv1"
 	"p2pfs/internal/ipc"
+	"p2pfs/internal/security"
 	"p2pfs/internal/state"
 )
 
@@ -119,9 +122,28 @@ func unaryInterceptor(log *slog.Logger) grpc.UnaryServerInterceptor {
 			log.Info("grpc request", "method", info.FullMethod,
 				"code", status.Code(err).String(), "durationMs", time.Since(start).Milliseconds())
 		}()
+		// Under mutual TLS, record the caller's certificate identity so
+		// handlers can authorise on it (e.g. gossip "from" must match).
+		if pr, ok := peer.FromContext(ctx); ok {
+			if ti, ok := pr.AuthInfo.(credentials.TLSInfo); ok {
+				id, idErr := security.PeerIdentity(ti.State)
+				if idErr != nil {
+					return nil, status.Error(codes.Unauthenticated, "client certificate has no valid identity")
+				}
+				ctx = context.WithValue(ctx, callerKey{}, id)
+			}
+		}
 		resp, err = handler(ctx, req)
 		return resp, toStatus(err)
 	}
+}
+
+type callerKey struct{}
+
+// Caller returns the mutual-TLS identity of the caller ("" in insecure mode).
+func Caller(ctx context.Context) string {
+	id, _ := ctx.Value(callerKey{}).(string)
+	return id
 }
 
 // toStatus maps domain sentinels to gRPC codes, mirroring the HTTP mapping.
@@ -139,6 +161,10 @@ func toStatus(err error) error {
 		return status.Error(codes.NotFound, err.Error())
 	case errors.Is(err, state.ErrConflict):
 		return status.Error(codes.AlreadyExists, err.Error())
+	case errors.Is(err, state.ErrIntegrity):
+		return status.Error(codes.DataLoss, err.Error())
+	case errors.Is(err, state.ErrTooLarge):
+		return status.Error(codes.ResourceExhausted, err.Error())
 	case errors.Is(err, context.DeadlineExceeded):
 		return status.Error(codes.DeadlineExceeded, err.Error())
 	case errors.Is(err, context.Canceled):

@@ -18,7 +18,7 @@ import (
 func quietLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 func testConfig(t *testing.T, id string) config.Config {
-	return config.Config{DataDir: t.TempDir(),
+	return config.Config{DataDir: t.TempDir(), Insecure: true,
 		NodeID: id, HTTPAddr: "127.0.0.1:0", TCPAddr: "127.0.0.1:0", UDPAddr: "127.0.0.1:0", GRPCAddr: "127.0.0.1:0",
 		ShutdownTimeout: 2 * time.Second,
 	}
