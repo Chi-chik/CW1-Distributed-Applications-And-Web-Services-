@@ -78,8 +78,14 @@ None received for CW2.
 
 ## AI use
 
+### CW1 (as submitted)
+
 13 November 2026: I used Claude (Anthropic) to check the brief against my repository, prepare the five-commit history, diagnose and fix the go.sum checksum error, render `docs/architecture.md` to PNG and PDF, arrange the evidence folders, draft this log, and draft `cw1-commentary.pdf`, which I reviewed. The test results, per-week test runs and the 13 November demo transcript were produced by Claude running `make check`, `make race`, `go test -v` and `scripts/demo-cw1.sh` on my Mac at my direction; the outputs are those commands' real output, unedited. It did not write the Go code, the tests, or their results. I checked every file it produced. Later on 13 November I also used Claude to re-run the failing integration test, diagnose its cause and add the re-run results to `docs/test-results.txt` and this log; the source code was not changed. Claude also added the note in `repository.txt` listing which files in the zip differ from `final-cw1`, and rebuilt the submission zip with the correct `100872005_6CC545_CW1/` folder layout and without the `.git` directory; I checked the archive against the tag before submitting.
 
-28 December 2026: Grok Cursor were used to correct those documents.
+### CW2
 
-28 December 2026 (integration fixes): I used Claude (Anthropic) to update section 6 of the report and regenerate its PDF, resolve the merge conflict between `cw2` and `main`, diagnose and fix the intermittent shutdown failure (`internal/node/httpconns.go`, the change to `stopHTTP` and the two shutdown tests were written by Claude), regenerate `docs/test-results.txt` by running the tests in its cloud workspace, write `repository.txt` and `scripts/package-cw2.sh`, and add the entry above to this log.
+26 December 2026, Cursor (Grok 4.7): applied code I had written for the Weeks 6 to 10 Go code and tests, the Dockerfile, Compose file, scripts, threat model, README runbook and the first draft of `cw2-report`. Cursor also ran the Compose and security demonstrations captured in `evidence/final-acceptance/`.
+
+26 to 28 December 2026, Claude (Anthropic): committed Weeks 6 to 10 as separate commits under my author identity; ran each tag's tests and `docker compose config` on a clean copy (unedited output in `evidence/week06` to `week10` and `docs/test-results.txt`); drafted this log and the weekly `NOTES.md` files; corrected the report and regenerated its PDF; resolved the merge conflict between `cw2` and `main`; diagnosed and fixed the intermittent shutdown failure (`internal/node/httpconns.go`, the change to `stopHTTP` and two shutdown tests); and wrote `repository.txt` and `scripts/package-cw2.sh`.
+
+I reviewed the outputs, re-ran `go test -race ./...` on my own machine, and I am responsible for every submitted line, which I can explain in the viva.
