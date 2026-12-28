@@ -61,7 +61,7 @@ A SHA-256 over sorted file versions rides on each gossip record. The syncer skip
 
 ## 6. Testing, resilience and evidence
 
-Unit, integration and race tests live under `source/`. `docs/test-results.txt` records `go vet`, `go test ./...` and `go test -race ./...` on a clean copy of `final-cw2` (Go 1.27, linux/amd64). Without `-race` every package passes: 89 top-level tests, 0 failures. Under `-race`, two `internal/node` shutdown tests fail intermittently (2 and 7 of 20 repeated runs). The failure is a shutdown timeout, not a data race: `http.Server.Shutdown` waits for connections the test client still holds open, and the 2 s test window runs out first. The race detector itself reports no data race. This is an open defect, not a passed quality gate. Week 8–10 evidence shows three healthy containers built from the submitted Dockerfile, CA-verified HTTPS, 401/403/422 rejections, full membership, identical SHA-256 after transfer, deterministic conflict, expiry of a stopped peer, and catch-up after restart.
+Unit, integration and race tests live under `source/`. `docs/test-results.txt` records `go vet`, `go test ./...` and `go test -race ./...` on a clean copy of `final-cw2` (Go 1.27, linux/amd64). Both pass on every package: 91 top-level tests, 0 failures, no data race, confirmed again on macOS. Getting there exposed a real lifecycle defect. Two `internal/node` shutdown tests failed in 11 of 40 `-race` runs: `http.Server.Shutdown` treats an accepted connection that has not yet sent a request as busy for 5 s, Go's client sometimes leaves such a spare connection, and the 2 s test window expired first. The node now tracks connection state and, when the window expires, force-closes but reports an error only if a request was cut off. Two tests pin both cases, and 40 of 40 repeat runs pass. Week 8–10 evidence shows three healthy containers built from the submitted Dockerfile, CA-verified HTTPS, 401/403/422 rejections, full membership, identical SHA-256 after transfer, deterministic conflict, expiry of a stopped peer, and catch-up after restart.
 
 CW1 regression still runs (`scripts/demo-cw1.sh` with `-insecure`). Failure cases are bounded: missing token, wrong role, bad hash, unsafe name, unavailable peer, slow SSE consumer. Shutdown is reverse-ordered and waited.
 
@@ -105,6 +105,4 @@ University of Derby (2026b) *6CC545 CW2 assessment specification*. Unpublished m
 
 ## AI-use statement
 
-13 November 2026: I used Claude (Anthropic) to check the brief against my repository, prepare the five-commit history, diagnose and fix the go.sum checksum error, render `docs/architecture.md` to PNG and PDF, arrange the evidence folders, draft this log, and draft `cw1-commentary.pdf`, which I reviewed. The test results, per-week test runs and the 13 November demo transcript were produced by Claude running `make check`, `make race`, `go test -v` and `scripts/demo-cw1.sh` on my Mac at my direction; the outputs are those commands' real output, unedited. It did not write the Go code, the tests, or their results. I checked every file it produced.
-
-28 December 2026: Grok Cursor were used to correct those documents.
+AI tools were used in this work. The full statement, giving which tool was used for what and when, is in the `AI use` section of `implementation-log.md`.
