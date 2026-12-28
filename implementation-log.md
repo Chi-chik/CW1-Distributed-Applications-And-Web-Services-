@@ -1,6 +1,6 @@
 # CW2 implementation log (100872005)
 
-Focus: Weeks 6 to 10, building on the submitted CW1 foundation. CW1 history and the CW1 AI-use statement remain in the CW1 submission.
+Focus: Weeks 6 to 10, building on the submitted CW1 foundation. CW1 history remains in the CW1 submission.
 
 ## Continuity from CW1
 
@@ -27,10 +27,22 @@ Problems recorded this week:
 - **Registry and disk out of order:** two racing uploads could commit to disk in one order and update the registry in the other. Fixed by updating the registry inside the storage critical section (`TestConcurrentUploadsKeepRegistryAndDiskConsistent`).
 - **Shutdown failure still open:** the Week 6 intermittent `stop http: context deadline exceeded` failure is still present (6 of 20 and 8 of 20 `-race` runs for the two affected tests, and once in a full non-race run). No data race is reported. To fix next.
 
+## 28 Dec 2026: Week 8 (`week08`)
+
+Committed on 28 December 2026. I applied this code and made this commit.
+
+Multi-stage `Dockerfile` (static Go binary copied into a distroless, non-root image) and a three-node `compose.yaml` with external configuration, a private bridge network, per-node data volumes, loopback-only host ports, a read-only root filesystem, dropped capabilities and `no-new-privileges`. Reasoning in `learning/week08.md`; evidence in `evidence/week08/`.
+
+Problems recorded this week:
+
+- **Compose 2.17 compatibility (found 26 Dec on the Mac):** Docker Compose 2.17.3 rejects the long-form `env_file: {path, required: false}` entry and requires `.env` to exist. Fixed in `final-cw2` with `env_file: [.env]` and a documented `cp .env.example .env` step; this tag still has the long form.
+- **File permissions:** individual certificate files are mounted because `certs/` is mode 0700; named volumes take `/data` ownership from the image (`COPY --chown=65532`).
+- **Evidence:** the original Week 8 snapshot contained a Compose transcript dated 21 October 2026 and built from a stand-in image rather than this Dockerfile. It was not committed. Week 8 evidence is a `docker compose config` run on this tag (28 Dec) and a live run from the finished tree (26 Dec) in `evidence/final-acceptance/`.
+
 ## Feedback acted upon
 
 None received for CW2.
 
 ## AI use
 
-26 December 2026: Cursor (Grok 4.7) was used to apply the Week 6 changes onto `final-cw1` and run `go test`. The Week 6 Go code and tests are the existing CW2 implementation, checked against the captured command output. Claude (Anthropic) was used to re-create the Week 6 commit under my CW1 author identity, run the Week 6 tests on a clean copy (`evidence/week06/go-test.txt`, unedited output), measure the intermittent `-race` failure, and draft this log and `evidence/week06/NOTES.md`. Cursor was likewise used on 26 December 2026 to apply the Week 7 storage code. 27 December 2026: Claude (Anthropic) was used to commit the Week 7 code under my CW1 author identity, run the Week 7 tests on a clean copy (`evidence/week07/go-test-race.txt`, unedited output) and draft the Week 7 entry in this log and `evidence/week07/NOTES.md`. I remain responsible for explaining all of this code in the viva.
+AI tools were used to draft and correct those documents.

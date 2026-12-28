@@ -1,0 +1,59 @@
+# Three isolated nodes on one private bridge network.
+#   docker compose up -d --build
+#   docker compose ps                     # wait for (healthy)
+#   curl -s localhost:8081/healthz        # node1; 8082 = node2, 8083 = node3
+#   docker compose down                   # stop, keep data volumes
+#   docker compose down -v                # stop and delete data
+#
+# Identity, ports, storage and peers are all external configuration
+# (environment variables); the image is identical for every node.
+name: p2pfs
+
+x-node: &node
+  image: p2pfs-node:dev
+  build:
+    context: .
+    dockerfile: Dockerfile
+  restart: unless-stopped
+  read_only: true                        # root filesystem immutable; only /data is writable
+  cap_drop: [ALL]                        # no Linux capabilities needed (ports > 1024)
+  security_opt: ["no-new-privileges:true"]
+  stop_grace_period: 10s                 # > NODE_SHUTDOWN_TIMEOUT so shutdown can drain
+  networks: [p2p]
+
+services:
+  node1:
+    <<: *node
+    hostname: node1
+    environment:
+      NODE_ID: node1
+      NODE_PEERS: "node2,grpc=node2:9090,tcp=node2:7070,udp=node2:7070;node3,grpc=node3:9090,tcp=node3:7070,udp=node3:7070"
+    ports: ["127.0.0.1:8081:8080"]       # bound to loopback: never exposed beyond this machine
+    volumes: [node1-data:/data]
+
+  node2:
+    <<: *node
+    hostname: node2
+    environment:
+      NODE_ID: node2
+      NODE_PEERS: "node1,grpc=node1:9090,tcp=node1:7070,udp=node1:7070;node3,grpc=node3:9090,tcp=node3:7070,udp=node3:7070"
+    ports: ["127.0.0.1:8082:8080"]
+    volumes: [node2-data:/data]
+
+  node3:
+    <<: *node
+    hostname: node3
+    environment:
+      NODE_ID: node3
+      NODE_PEERS: "node1,grpc=node1:9090,tcp=node1:7070,udp=node1:7070;node2,grpc=node2:9090,tcp=node2:7070,udp=node2:7070"
+    ports: ["127.0.0.1:8083:8080"]
+    volumes: [node3-data:/data]
+
+volumes:
+  node1-data:
+  node2-data:
+  node3-data:
+
+networks:
+  p2p:
+    driver: bridge
