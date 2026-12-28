@@ -30,7 +30,7 @@ go test ./... -count=1 -timeout 90s
 go test -race ./... -count=1 -timeout 180s
 ```
 
-Expected: every package `ok` and no data race reported. Known issue: two `internal/node` shutdown tests fail intermittently, mostly under `-race`, with a shutdown timeout (not a data race). Captured output: `docs/test-results.txt`.
+Expected: every package `ok` and no data race reported. Captured output: `docs/test-results.txt`.
 
 ## Certificate and token setup (once)
 
@@ -161,7 +161,7 @@ source/                   complete Go module and tests
 Dockerfile                multi-stage, non-root, static binary
 compose.yaml              three isolated nodes, external config
 .env.example              optional Compose overrides (no secrets)
-scripts/                  gen-certs.sh, demo-cw1.sh, demo-cw2.sh
+scripts/                  gen-certs.sh, demo-cw1.sh, demo-cw2.sh, package-cw2.sh
 cw2-report.pdf            technical report (~2,000 words)
 implementation-log.md     Weeks 6-10, integration
 evidence/week06 .. week10 weekly checkpoint notes + captured output
@@ -171,6 +171,15 @@ docs/api-and-protocols.md contracts, limits, sync rule
 docs/threat-model.md      assets, STRIDE, residual risk
 docs/test-results.txt     captured go test / race output
 ```
+
+## Packaging the submission
+
+```bash
+scripts/package-cw2.sh            # packages the final-cw2 tag
+scripts/package-cw2.sh <ref>      # or any other tag or commit, for a dry run
+```
+
+The script exports the tag with `git archive` (so the zip matches the tag exactly and contains no `.git`, `.env`, certificates or build output), writes `repository.txt` with the resolved commit hash, checks the required files, secrets and personal paths, and writes `../100872005_6CC545_CW2.zip` with its SHA-256.
 
 ## Known limitations
 

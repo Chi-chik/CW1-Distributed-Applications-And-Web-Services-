@@ -61,7 +61,13 @@ Problems recorded this week:
 - **Dead peers resurrected by stale gossip:** fixed by remembering expired versions (`TestMergePeerVersionRules`).
 - **Demo health wait:** `scripts/demo-cw2.sh` used `docker compose ps --format "{{.Health}}"`, which Compose 2.17 cannot parse; it now uses `docker inspect` per container.
 - **Deletes do not propagate:** accepted as residual risk (no tombstones); listed in `docs/threat-model.md`.
-- **Shutdown failure still open:** two `internal/node` tests still fail intermittently with a shutdown timeout, mostly under `-race` (2 and 7 of 20 runs on 28 Dec). No data race is reported. Recorded in `docs/test-results.txt`.
+- **Shutdown failure still open:** two `internal/node` tests still fail intermittently with a shutdown timeout, mostly under `-race` (2 and 7 of 20 runs on 28 Dec). No data race is reported. Recorded in `docs/test-results.txt`. Fixed after `week10`; see below.
+
+## 28 Dec 2026: Integration fixes after `week10`
+
+- **Merge with `main`:** `cw2` did not merge cleanly into `main`, because `main` gained CW1 documentation after `final-cw1` (`docs/test-results.txt`, this log). Resolved by merging `main` into `cw2`: the CW2 log stays current, the CW1 log as submitted moved to `docs/cw1-implementation-log.md`, the CW1 `repository.txt` to `docs/cw1-repository.txt`, and the CW1 test record is appended to `docs/test-results.txt`. No source changes.
+- **Shutdown failure fixed:** `http.Server.Shutdown` treats an accepted connection that has not sent a request as busy for 5 s. Go's HTTP client sometimes dials a spare keep-alive connection it never uses, so the 2 s test window expired and `Run` returned `http forced close` with no request in flight (11 of 40 `-race` runs before the fix). The node now tracks connection states (`internal/node/httpconns.go`) and, when the window expires, still force-closes everything but reports an error only if a request was in flight. New tests: `TestShutdownClosesUnusedConnectionWithoutError` and `TestShutdownReportsRequestCutOff`. After the fix: 40 of 40 targeted `-race` runs, 10 of 10 `-race` runs of `internal/node`, and full `go test` and `go test -race` pass (`docs/test-results.txt`).
+- **Packaging:** `scripts/package-cw2.sh` builds `100872005_6CC545_CW2.zip` from a tag with `git archive` and writes `repository.txt` with the resolved commit hash.
 
 ## Feedback acted upon
 
@@ -72,3 +78,5 @@ None received for CW2.
 13 November 2026: I used Claude (Anthropic) to check the brief against my repository, prepare the five-commit history, diagnose and fix the go.sum checksum error, render `docs/architecture.md` to PNG and PDF, arrange the evidence folders, draft this log, and draft `cw1-commentary.pdf`, which I reviewed. The test results, per-week test runs and the 13 November demo transcript were produced by Claude running `make check`, `make race`, `go test -v` and `scripts/demo-cw1.sh` on my Mac at my direction; the outputs are those commands' real output, unedited. It did not write the Go code, the tests, or their results. I checked every file it produced. Later on 13 November I also used Claude to re-run the failing integration test, diagnose its cause and add the re-run results to `docs/test-results.txt` and this log; the source code was not changed. Claude also added the note in `repository.txt` listing which files in the zip differ from `final-cw1`, and rebuilt the submission zip with the correct `100872005_6CC545_CW1/` folder layout and without the `.git` directory; I checked the archive against the tag before submitting.
 
 28 December 2026: Grok Cursor were used to correct those documents.
+
+28 December 2026 (integration fixes): I used Claude (Anthropic) to resolve the merge conflict between `cw2` and `main`, diagnose and fix the intermittent shutdown failure (`internal/node/httpconns.go`, the change to `stopHTTP` and the two shutdown tests were written by Claude), regenerate `docs/test-results.txt` by running the tests in its cloud workspace, write `repository.txt` and `scripts/package-cw2.sh`, and add the entry above to this log.
